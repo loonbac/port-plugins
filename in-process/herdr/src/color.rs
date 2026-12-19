@@ -5,7 +5,7 @@
 //! pintan las barras.
 
 use gpui::rgb;
-use port_term_core::frame::Rgb;
+use port_plugin_api::Rgb;
 
 /// Obtiene el color de acento del wallpaper activo en NixOS (`~/.config/mpvpaper/accent.txt`).
 pub fn system_accent_color() -> Rgb {

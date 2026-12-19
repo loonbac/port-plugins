@@ -11,8 +11,8 @@
 
 use std::sync::{Arc, RwLock};
 
+use port_plugin_api::Rgb;
 use port_plugin_api::{AgentState, Arg, Ret, Service, ServiceError};
-use port_term_core::frame::Rgb;
 use serde_json::{json, Value};
 
 use crate::state::HerdrState;

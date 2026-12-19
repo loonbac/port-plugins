@@ -4,7 +4,7 @@
 //! herdr aporta a la terminal, que en este plugin no son ninguno.
 
 use port_plugin_api::AppearanceHook;
-use port_term_core::frame::Rgb;
+use port_plugin_api::Rgb;
 
 use crate::HerdrPlugin;
 

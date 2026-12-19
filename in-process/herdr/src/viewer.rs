@@ -29,7 +29,7 @@
 
 use std::path::Path;
 
-use port_term_core::pty::PtyConfig;
+use port_plugin_api::PtyConfig;
 
 /// Programa `jq` que traduce el archivo de actividad a líneas legibles.
 ///

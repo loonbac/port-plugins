@@ -3950,10 +3950,10 @@ checksum = "5da3b0203fd7ee5720aa0b5e790b591aa5d3f41c3ed2c34a3a393382198af2f7"
 
 [[package]]
 name = "port-plugin-api"
-version = "0.1.10"
+version = "0.1.15"
 dependencies = [
  "gpui",
- "port-plugin-sdk 0.1.10",
+ "port-plugin-sdk 0.1.15",
  "port-term-core",
  "serde",
  "serde_json",
@@ -3971,7 +3971,7 @@ dependencies = [
 name = "port-plugin-font"
 version = "0.1.0"
 dependencies = [
- "port-plugin-sdk 0.1.2",
+ "port-plugin-sdk 0.1.15 (git+https://github.com/loonbac/port.git?rev=b43dc2b0bec62bf29029e83ae478d73be3d1948a)",
  "serde_json",
 ]
 
@@ -3979,7 +3979,7 @@ dependencies = [
 name = "port-plugin-font-zoom"
 version = "0.1.0"
 dependencies = [
- "port-plugin-sdk 0.1.2",
+ "port-plugin-sdk 0.1.15 (git+https://github.com/loonbac/port.git?rev=b43dc2b0bec62bf29029e83ae478d73be3d1948a)",
  "serde_json",
 ]
 
@@ -3990,7 +3990,6 @@ dependencies = [
  "gpui",
  "gpui-ce-motion",
  "port-plugin-api",
- "port-term-core",
  "serde_json",
 ]
 
@@ -4007,8 +4006,7 @@ dependencies = [
 
 [[package]]
 name = "port-plugin-sdk"
-version = "0.1.2"
-source = "git+https://github.com/loonbac/port.git?tag=v0.1.5#75b10a06fc3be438b822215c2b9f7b30b644827a"
+version = "0.1.15"
 dependencies = [
  "serde",
  "serde_json",
@@ -4016,7 +4014,8 @@ dependencies = [
 
 [[package]]
 name = "port-plugin-sdk"
-version = "0.1.10"
+version = "0.1.15"
+source = "git+https://github.com/loonbac/port.git?rev=b43dc2b0bec62bf29029e83ae478d73be3d1948a#b43dc2b0bec62bf29029e83ae478d73be3d1948a"
 dependencies = [
  "serde",
  "serde_json",
@@ -4027,7 +4026,6 @@ name = "port-plugin-selection"
 version = "0.1.0"
 dependencies = [
  "port-plugin-api",
- "port-term-core",
 ]
 
 [[package]]
@@ -4035,20 +4033,19 @@ name = "port-plugin-shortcuts"
 version = "0.1.0"
 dependencies = [
  "port-plugin-api",
- "port-term-core",
 ]
 
 [[package]]
 name = "port-plugin-transparency"
 version = "0.1.0"
 dependencies = [
- "port-plugin-sdk 0.1.2",
+ "port-plugin-sdk 0.1.15 (git+https://github.com/loonbac/port.git?rev=b43dc2b0bec62bf29029e83ae478d73be3d1948a)",
  "serde_json",
 ]
 
 [[package]]
 name = "port-term-core"
-version = "0.1.10"
+version = "0.1.15"
 dependencies = [
  "alacritty_terminal",
  "libc",

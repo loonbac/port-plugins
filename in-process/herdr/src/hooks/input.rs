@@ -3,8 +3,8 @@
 //! Única responsabilidad: traducir las teclas que recibe PORT en acciones de
 //! herdr (pestañas, espacios y salida del visor de un subagente).
 
+use port_plugin_api::Key;
 use port_plugin_api::{InputHook, KeyAction};
-use port_term_core::input::Key;
 
 use crate::HerdrPlugin;
 

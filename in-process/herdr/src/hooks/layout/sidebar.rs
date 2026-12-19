@@ -12,7 +12,7 @@ use gpui::{
 };
 
 use port_plugin_api::AgentState;
-use port_term_core::frame::Rgb;
+use port_plugin_api::Rgb;
 
 use crate::agents;
 use crate::anim::{CardFrame, CARD_GAP, CARD_HEIGHT, CARD_PITCH};

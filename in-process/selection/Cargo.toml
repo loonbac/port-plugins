@@ -7,4 +7,3 @@ description = "PORT Plugin: política de ratón y selección (reenvío de gestos
 
 [dependencies]
 port-plugin-api = { workspace = true }
-port-term-core = { workspace = true }
