@@ -11,6 +11,28 @@
 - S7: "presence.rs: PresenceTask.status: String -> `AgentStatus` parseado al ingerir (agentes.rs ya tiene el enum y el mapeo; evita el segundo parseo); AgentThreadItem::Tool { running, is_error } -> `enum ToolOutcome { Running, Failed, Ok }`; ended_at: Option<u64> -> `enum TaskEnd { Open, Ended(u64) }`; y `enum PresenceActivity { Available, Unavailable }` como campo separado, dejando `Vec<PresenceTask>` donde está hoy (ajuste aprobado: no mover el vector dentro de las variantes)."
 - S8: "bridge.rs Client.needs_full: bool -> `enum ClientFeed { NeedsFull, Streaming }`."
 
+## Allowed edit surfaces
+
+in-process/herdr/src/state.rs
+in-process/herdr/src/hooks/space.rs
+in-process/herdr/src/lib.rs
+in-process/herdr/src/tests.rs
+in-process/herdr/src/layout_test.rs
+in-process/herdr/src/layout_service.rs
+in-process/herdr/src/anim.rs
+in-process/herdr/src/presence.rs
+in-process/herdr/src/agents.rs
+in-process/herdr/src/presence_test.rs
+in-process/herdr/src/agents_test.rs
+in-process/herdr/src/hooks/layout/sidebar.rs
+in-process/herdr/src/hooks/layout/topbar.rs
+in-process/port-mobile/src/bridge.rs
+in-process/port-mobile/src/plugin.rs
+in-process/port-mobile/src/socket.rs
+in-process/port-mobile/src/protocol.rs
+in-process/port-mobile/README.md
+in-process/herdr/README.md
+
 ## Tasks
 
 T1 (S1-S4): state.rs + hooks/space.rs + lib.rs (+ tests adaptados por API, asserts intactos) — commit.
