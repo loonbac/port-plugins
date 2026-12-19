@@ -40,16 +40,10 @@ impl Default for SelectionPlugin {
 }
 
 /// Parsea un color hexadecimal en formato `#rrggbb` o `rrggbb`.
-pub fn parse_hex_color(hex: &str) -> Option<Rgb> {
-    let clean = hex.strip_prefix('#').unwrap_or(hex).trim();
-    if clean.len() != 6 {
-        return None;
-    }
-    let r = u8::from_str_radix(&clean[0..2], 16).ok()?;
-    let g = u8::from_str_radix(&clean[2..4], 16).ok()?;
-    let b = u8::from_str_radix(&clean[4..6], 16).ok()?;
-    Some(Rgb::new(r, g, b))
-}
+///
+/// La regla es la del anfitrión (`port_plugin_api::native`): una sola
+/// definición para todos los plugins que leen un color de la configuración.
+pub use port_plugin_api::native::parse_hex_color;
 
 /// Aplica una clave booleana sobre `target`, que ya trae su valor por defecto.
 ///

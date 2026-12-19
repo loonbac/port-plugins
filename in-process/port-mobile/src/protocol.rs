@@ -57,8 +57,10 @@ pub enum ClientMessage {
     Input {
         /// Sesión que recibe la entrada.
         session: usize,
-        /// Texto a escribir.
-        data: String,
+        /// Texto a escribir. En el cable la clave sigue siendo `data`: es la
+        /// que manda la PWA instalada, y el nombre del campo Rust no la cambia.
+        #[serde(rename = "data")]
+        text: String,
     },
     /// Redimensiona la rejilla de una sesión.
     Resize {
@@ -304,10 +306,12 @@ mod tests {
 
         let input = ClientMessage::Input {
             session: 7,
-            data: "\u{1b}[A".to_string(),
+            text: "\u{1b}[A".to_string(),
         };
         let json = serde_json::to_string(&input).expect("serializar");
         assert!(json.contains("\"type\":\"input\""), "{json}");
+        // La clave del cable sigue siendo `data`: es la que manda la PWA.
+        assert!(json.contains("\"data\":\"\\u001b[A\""), "{json}");
         assert_eq!(
             serde_json::from_str::<ClientMessage>(&json).expect("deserializar"),
             input

@@ -7,3 +7,6 @@ description = "PORT Plugin: anima el cursor de la terminal (interpolación, easi
 
 [dependencies]
 port-plugin-api = { workspace = true }
+
+[lints]
+workspace = true

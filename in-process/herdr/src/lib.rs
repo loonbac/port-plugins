@@ -114,7 +114,7 @@ fn resolve_panel_bin() -> PathBuf {
     if let Ok(exe) = std::env::current_exe() {
         if let Some(dir) = exe.parent() {
             let candidate = dir.join(PANEL_BIN_NAME);
-            if candidate.exists() {
+            if candidate.is_file() {
                 return candidate;
             }
         }

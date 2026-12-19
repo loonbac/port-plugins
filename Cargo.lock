@@ -3950,11 +3950,10 @@ checksum = "5da3b0203fd7ee5720aa0b5e790b591aa5d3f41c3ed2c34a3a393382198af2f7"
 
 [[package]]
 name = "port-plugin-api"
-version = "0.1.12"
-source = "git+https://github.com/loonbac/port.git?tag=v0.1.12#98f23a5cc51daabb4353c4d2ac7904233a1d9d40"
+version = "0.1.15"
 dependencies = [
  "gpui",
- "port-plugin-sdk",
+ "port-plugin-sdk 0.1.15",
  "port-term-core",
  "serde",
  "serde_json",
@@ -3972,7 +3971,7 @@ dependencies = [
 name = "port-plugin-font"
 version = "0.1.0"
 dependencies = [
- "port-plugin-sdk",
+ "port-plugin-sdk 0.1.15 (git+https://github.com/loonbac/port.git?rev=acee74f0693b2c60ec2d25489666150965791c23)",
  "serde_json",
 ]
 
@@ -3980,7 +3979,7 @@ dependencies = [
 name = "port-plugin-font-zoom"
 version = "0.1.0"
 dependencies = [
- "port-plugin-sdk",
+ "port-plugin-sdk 0.1.15 (git+https://github.com/loonbac/port.git?rev=acee74f0693b2c60ec2d25489666150965791c23)",
  "serde_json",
 ]
 
@@ -3991,7 +3990,6 @@ dependencies = [
  "gpui",
  "gpui-ce-motion",
  "port-plugin-api",
- "port-term-core",
  "serde_json",
 ]
 
@@ -4000,7 +3998,6 @@ name = "port-plugin-mobile"
 version = "0.1.0"
 dependencies = [
  "port-plugin-api",
- "port-term-core",
  "serde",
  "serde_json",
  "tungstenite",
@@ -4008,8 +4005,16 @@ dependencies = [
 
 [[package]]
 name = "port-plugin-sdk"
-version = "0.1.12"
-source = "git+https://github.com/loonbac/port.git?tag=v0.1.12#98f23a5cc51daabb4353c4d2ac7904233a1d9d40"
+version = "0.1.15"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "port-plugin-sdk"
+version = "0.1.15"
+source = "git+https://github.com/loonbac/port.git?rev=acee74f0693b2c60ec2d25489666150965791c23#acee74f0693b2c60ec2d25489666150965791c23"
 dependencies = [
  "serde",
  "serde_json",
@@ -4020,7 +4025,6 @@ name = "port-plugin-selection"
 version = "0.1.0"
 dependencies = [
  "port-plugin-api",
- "port-term-core",
 ]
 
 [[package]]
@@ -4028,29 +4032,19 @@ name = "port-plugin-shortcuts"
 version = "0.1.0"
 dependencies = [
  "port-plugin-api",
- "port-term-core",
-]
-
-[[package]]
-name = "port-plugin-smooth-cursor"
-version = "0.1.0"
-dependencies = [
- "port-plugin-api",
- "port-term-core",
 ]
 
 [[package]]
 name = "port-plugin-transparency"
 version = "0.1.0"
 dependencies = [
- "port-plugin-sdk",
+ "port-plugin-sdk 0.1.15 (git+https://github.com/loonbac/port.git?rev=acee74f0693b2c60ec2d25489666150965791c23)",
  "serde_json",
 ]
 
 [[package]]
 name = "port-term-core"
-version = "0.1.12"
-source = "git+https://github.com/loonbac/port.git?tag=v0.1.12#98f23a5cc51daabb4353c4d2ac7904233a1d9d40"
+version = "0.1.15"
 dependencies = [
  "alacritty_terminal",
  "libc",

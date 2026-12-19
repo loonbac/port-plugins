@@ -112,16 +112,18 @@ pub(crate) fn detect_git_branch(cwd: &Path) -> Option<String> {
     let mut current = Some(cwd);
     while let Some(dir) = current {
         let git_head = dir.join(".git").join("HEAD");
-        if git_head.exists() {
-            if let Ok(content) = std::fs::read_to_string(&git_head) {
+        match std::fs::read_to_string(&git_head) {
+            Ok(content) => {
                 let trimmed = content.trim();
                 if let Some(branch) = trimmed.strip_prefix("ref: refs/heads/") {
                     return Some(branch.to_string());
                 } else if trimmed.len() >= 7 {
                     return Some(trimmed[..7].to_string());
                 }
+                return None;
             }
-            break;
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(_) => return None,
         }
         current = dir.parent();
     }

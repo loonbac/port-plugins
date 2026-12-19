@@ -171,10 +171,11 @@ fn hex(color: Rgb) -> String {
 
 #[cfg(test)]
 mod tests {
+    // Los asserts de protocolo distinguen el mensaje esperado con panic a propósito.
+    #![allow(clippy::wildcard_enum_match_arm)]
     use super::*;
     use crate::protocol::{AgentView, ClientMessage, ServerMessage};
-    use port_plugin_api::{Arg, Service, ServiceError};
-    use port_term_core::frame::{Row, Run, Style};
+    use port_plugin_api::{Arg, Row, Run, Service, ServiceError, Style};
     use std::sync::mpsc::{channel, Receiver};
 
     /// Un cuadro de una fila con un tramo, para probar la conversión sin PTY.
@@ -302,11 +303,11 @@ mod tests {
             7,
         );
 
-        puente.handle(
+        puente.accept_client_message(
             cliente,
             ClientMessage::Input {
                 session: 7,
-                data: "ls\n".to_string(),
+                text: "ls\n".to_string(),
             },
         );
 

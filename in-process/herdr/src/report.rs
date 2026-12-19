@@ -203,11 +203,13 @@ pub(crate) fn parse_request(line: &str) -> Result<ReportRequest, ReportError> {
                 return Err(ReportError::InvalidToken);
             }
             // `null` y la cadena vacía son la misma cosa: borrar la clave.
-            let normalized = match raw {
-                Value::Null => String::new(),
-                Value::String(text) => normalize_token_value(text),
+            let normalized = if raw.is_null() {
+                String::new()
+            } else if let Some(text) = raw.as_str() {
+                normalize_token_value(text)
+            } else {
                 // Un valor que no sea texto ni nulo no es un token entendible.
-                _ => return Err(ReportError::InvalidToken),
+                return Err(ReportError::InvalidToken);
             };
             tokens.insert(key.clone(), normalized);
         }

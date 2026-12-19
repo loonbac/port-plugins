@@ -293,9 +293,11 @@ fn parse_task(value: &Value) -> Option<PresenceTask> {
     if !started_at.is_null() {
         started_at.as_u64()?;
     }
-    let ended_at = match summary.get("endedAt")? {
-        Value::Null => None,
-        other => Some(other.as_u64()?),
+    let ended_raw = summary.get("endedAt")?;
+    let ended_at = if ended_raw.is_null() {
+        None
+    } else {
+        Some(ended_raw.as_u64()?)
     };
     // `lastStep` es opcional: crudo y con `""` de reserva, nunca invalida la fila.
     let last_step = summary

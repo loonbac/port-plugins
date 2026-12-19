@@ -18,7 +18,5 @@ serde_json = { workspace = true }
 # de manos completo; sin ella no hay servidor de WebSocket.
 tungstenite = { version = "0.30.0", default-features = false, features = ["handshake"] }
 
-[dev-dependencies]
-# Solo los tests que arman un `Frame` con `Row`, `Run` y `Style`: esos tres tipos
-# todavía no están en la fachada de `port-plugin-api`.
-port-term-core.workspace = true
+[lints]
+workspace = true

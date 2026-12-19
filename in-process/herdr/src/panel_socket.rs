@@ -59,12 +59,12 @@ fn serve(state: &Arc<RwLock<HerdrState>>, listener: UnixListener) {
         };
         // El cliente es local y manda una sola línea: atenderlo en línea no
         // frena a nadie de forma apreciable y evita hilos sin tope.
-        let _ = handle_connection(state, stream);
+        let _ = serve_connection(state, stream);
     }
 }
 
 /// Atiende una conexión: una petición, una respuesta.
-pub(crate) fn handle_connection(
+pub(crate) fn serve_connection(
     state: &Arc<RwLock<HerdrState>>,
     mut stream: UnixStream,
 ) -> std::io::Result<()> {
