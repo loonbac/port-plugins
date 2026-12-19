@@ -8,8 +8,8 @@ de panel que PORT intercepta.
 
 Se exporta desde `src/lib.rs`: `HerdrPlugin` (el `Plugin` que se registra en PORT),
 `parse_hex_color` y `system_accent_color`, y los tipos del modelo de espacios
-(`HerdrSpace`, `HerdrTab`, `HerdrState`, `WatchedTab`, `PendingWatch`,
-`PENDING_SESSION`, las constantes `SIDEBAR_*`). Responsabilidad y detalle de cada
+(`HerdrSpace`, `HerdrTab`, `HerdrState`, `PendingWatch`, `TabTitle`, `TabTerminal`,
+`TabOccupant`, `NO_ACTIVE_SESSION`, las constantes `SIDEBAR_*`). Responsabilidad y detalle de cada
 archivo: encabezado del propio archivo.
 
 ## Qué puede importar

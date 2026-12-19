@@ -47,7 +47,7 @@ revisión nativa y entrega están en el `AGENTS.md` global y no se repiten aquí
 
   | Ruta | Responsabilidad | API pública |
   | :--- | :--- | :--- |
-  | `in-process/herdr/` (`port-plugin-herdr`) | Plugin in-process Herdr: barra lateral de espacios, barra superior, detección de agentes y subagentes, visor y protocolo de paneles de herdr | `src/lib.rs` (`HerdrPlugin`, `parse_hex_color`, `system_accent_color`, `HerdrSpace`, `HerdrState`, `HerdrTab`, `PendingWatch`, `WatchedTab`, `PENDING_SESSION`, `SIDEBAR_*`) |
+  | `in-process/herdr/` (`port-plugin-herdr`) | Plugin in-process Herdr: barra lateral de espacios, barra superior, detección de agentes y subagentes, visor y protocolo de paneles de herdr | `src/lib.rs` (`HerdrPlugin`, `parse_hex_color`, `system_accent_color`, `HerdrSpace`, `HerdrState`, `HerdrTab`, `PendingWatch`, `NO_ACTIVE_SESSION`, `SIDEBAR_*`) |
   | `in-process/port-mobile/` (`port-plugin-mobile`) | Cliente móvil de PORT: puente de render, servidor HTTP/WebSocket y protocolo del cliente web | `src/lib.rs` (`pub mod bridge, http, plugin, protocol, server, socket`; `MobilePlugin`, `wire_rows`, `Bridge`, `ServerConfig`, `ServerMessage`, `ClientMessage`) |
   | `in-process/selection/` (`port-plugin-selection`) | Política de ratón y selección de la terminal | `src/lib.rs` (`SelectionPlugin`, `parse_hex_color`) |
   | `in-process/shortcuts/` (`port-plugin-shortcuts`) | Atajos de teclado configurables ligados a servicios | `src/lib.rs` (`ShortcutsPlugin`, `Shortcut`) |

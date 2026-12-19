@@ -43,6 +43,8 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{Map, Value};
 
+use crate::agents::AgentStatus;
+
 /// Ventana de vida del latido del contrato: `now - heartbeat <= LIVE_WINDOW_MS`.
 pub const LIVE_WINDOW_MS: u64 = 15_000;
 
@@ -61,6 +63,49 @@ const STATUSES: [&str; 7] = [
     "timed_out",
 ];
 
+/// En qué terminó (o está) una llamada de herramienta del hilo.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ToolOutcome {
+    /// Sigue en curso (`running: true`).
+    Running,
+    /// Terminó con error (`isError: true`).
+    Failed,
+    /// Terminó bien.
+    Ok,
+}
+
+impl ToolOutcome {
+    /// Estado derivado de los dos booleanos del contrato.
+    pub fn from_flags(running: bool, is_error: bool) -> Self {
+        if running {
+            Self::Running
+        } else if is_error {
+            Self::Failed
+        } else {
+            Self::Ok
+        }
+    }
+
+}
+
+/// Fin de una tarea de subagente, si lo tiene.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TaskEnd {
+    /// La tarea sigue abierta (`endedAt` nulo o ausente).
+    Open,
+    /// La tarea terminó en este instante (epoch en milisegundos).
+    Ended(u64),
+}
+
+/// Disponibilidad de la actividad publicada de una sesión.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PresenceActivity {
+    /// El contrato publicó actividad.
+    Available,
+    /// El contrato la declaró indisponible o no se pudo leer/validar.
+    Unavailable,
+}
+
 /// Un item del hilo publicado por el contrato.
 ///
 /// Las formas reales son `{"kind":"tool","callId","name","output","running",
@@ -73,8 +118,7 @@ pub enum AgentThreadItem {
         call_id: String,
         name: String,
         output: String,
-        running: bool,
-        is_error: bool,
+        outcome: ToolOutcome,
     },
     Text {
         /// `text`, `thinking`, `note` (o cualquier tipo textual futuro).
@@ -89,9 +133,9 @@ pub struct PresenceTask {
     pub id: String,
     pub agent: String,
     pub label: String,
-    /// Estado crudo del contrato; el mapeo a `AgentStatus` vive en `agents.rs`.
-    pub status: String,
-    pub ended_at: Option<u64>,
+    /// Estado ya mapeado al enum de `agents.rs` (un solo parseo).
+    pub status: AgentStatus,
+    pub end: TaskEnd,
     pub last_activity_at: u64,
     /// Último paso crudo (`summary.lastStep`); `""` si falta o no es string.
     pub last_step: String,
@@ -106,9 +150,9 @@ pub struct LiveSession {
     pub incarnation: String,
     pub label: String,
     pub heartbeat: u64,
-    /// `false` si el contrato declaró la actividad indisponible o si su archivo
-    /// no se pudo leer o validar. La sesión se devuelve igual.
-    pub thread_available: bool,
+    /// `Unavailable` si el contrato declaró la actividad indisponible o si su
+    /// archivo no se pudo leer o validar. La sesión se devuelve igual.
+    pub activity: PresenceActivity,
     pub tasks: Vec<PresenceTask>,
 }
 
@@ -189,7 +233,7 @@ pub fn read_live_sessions(dir: &Path, now_ms: u64) -> Vec<LiveSession> {
             continue;
         }
 
-        if session.thread_available {
+        if session.activity == PresenceActivity::Available {
             let activity_path =
                 dir.join(format!("{}.{}.activity.json", name_hash, name_incarnation));
             match std::fs::read_to_string(&activity_path)
@@ -199,7 +243,7 @@ pub fn read_live_sessions(dir: &Path, now_ms: u64) -> Vec<LiveSession> {
                 Some(tasks) => session.tasks = tasks,
                 // Archivo ausente, JSON roto o identidad distinta: la sesión se
                 // queda, pero sin hilo. Nunca se descarta la sesión por esto.
-                None => session.thread_available = false,
+                None => session.activity = PresenceActivity::Unavailable,
             }
         }
 
@@ -236,14 +280,18 @@ pub fn parse_header(source: &str) -> Option<LiveSession> {
     }
     // Cualquier `unavailable` distinto de null (o ausente) deja el hilo fuera,
     // incluso si el motivo es uno que este lector todavía no conoce.
-    let thread_available = matches!(object.get("unavailable"), None | Some(Value::Null));
+    let activity = if matches!(object.get("unavailable"), None | Some(Value::Null)) {
+        PresenceActivity::Available
+    } else {
+        PresenceActivity::Unavailable
+    };
 
     Some(LiveSession {
         session_hash: session_hash.to_string(),
         incarnation: incarnation.to_string(),
         label: normalize_label(label),
         heartbeat,
-        thread_available,
+        activity,
         tasks: Vec::new(),
     })
 }
@@ -294,10 +342,10 @@ fn parse_task(value: &Value) -> Option<PresenceTask> {
         started_at.as_u64()?;
     }
     let ended_raw = summary.get("endedAt")?;
-    let ended_at = if ended_raw.is_null() {
-        None
+    let end = if ended_raw.is_null() {
+        TaskEnd::Open
     } else {
-        Some(ended_raw.as_u64()?)
+        TaskEnd::Ended(ended_raw.as_u64()?)
     };
     // `lastStep` es opcional: crudo y con `""` de reserva, nunca invalida la fila.
     let last_step = summary
@@ -310,8 +358,8 @@ fn parse_task(value: &Value) -> Option<PresenceTask> {
         id: id.to_string(),
         agent: agent.to_string(),
         label: normalize_label(label),
-        status: status.to_string(),
-        ended_at,
+        status: AgentStatus::parse(status),
+        end,
         last_activity_at,
         last_step,
         thread: parse_thread(value),
@@ -339,18 +387,19 @@ fn parse_thread_item(item: &Value) -> Option<AgentThreadItem> {
     let object = item.as_object()?;
     let kind = object.get("kind").and_then(Value::as_str).unwrap_or("");
     if kind == "tool" {
+        let running = object
+            .get("running")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        let is_error = object
+            .get("isError")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
         return Some(AgentThreadItem::Tool {
             call_id: string_or_empty(object, "callId"),
             name: string_or_empty(object, "name"),
             output: string_or_empty(object, "output"),
-            running: object
-                .get("running")
-                .and_then(Value::as_bool)
-                .unwrap_or(false),
-            is_error: object
-                .get("isError")
-                .and_then(Value::as_bool)
-                .unwrap_or(false),
+            outcome: ToolOutcome::from_flags(running, is_error),
         });
     }
     // `text`, `thinking`, `note` (y cualquier tipo textual que publique el

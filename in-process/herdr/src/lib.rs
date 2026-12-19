@@ -49,8 +49,8 @@ mod viewer_test;
 
 pub use crate::color::{parse_hex_color, system_accent_color};
 pub use crate::state::{
-    HerdrSpace, HerdrState, HerdrTab, PendingWatch, WatchedTab, PENDING_SESSION,
-    SIDEBAR_DEFAULT_WIDTH, SIDEBAR_MAX_WIDTH, SIDEBAR_MIN_WIDTH,
+    HerdrSpace, HerdrState, HerdrTab, NO_ACTIVE_SESSION, OwnSnapshot, PendingWatch, TabOccupant,
+    TabTerminal, TabTitle, SIDEBAR_DEFAULT_WIDTH, SIDEBAR_MAX_WIDTH, SIDEBAR_MIN_WIDTH,
 };
 
 /// Lector de subagentes de `pi`, compartido por todos los renders.
@@ -179,13 +179,11 @@ impl HerdrPlugin {
         let now = agents::now_ms();
         watcher.entries(now);
         let agents = Arc::new(std::sync::Mutex::new(watcher));
-        let initial_state = HerdrState {
-            last_accent_fetch_ms: now,
-            panel_env: crate::state::PanelEnv {
-                socket: panel_socket_path(),
-                bin: resolve_panel_bin(),
-            },
-            ..HerdrState::default()
+        let mut initial_state = HerdrState::default();
+        initial_state.mark_accent_fetched(now);
+        initial_state.panel_env = crate::state::PanelEnv {
+            socket: panel_socket_path(),
+            bin: resolve_panel_bin(),
         };
         let state = Arc::new(RwLock::new(initial_state));
         agents::spawn_background_refresher(&agents, &state);
@@ -270,17 +268,15 @@ impl HerdrPlugin {
             custom_color: None,
             tabs: vec![HerdrTab {
                 id: next_tab,
-                title: "terminal".to_string(),
-                session_id: PENDING_SESSION, // on_session_created lo reemplaza
+                title: crate::state::TabTitle::Auto("terminal".to_string()),
                 app: None,
-                title_locked: false,
-                watching: None,
+                occupant: crate::state::TabOccupant::Own(crate::state::TabTerminal::Pending),
             }],
             active_tab_index: 0,
         });
 
         s.active_space_index = s.spaces.len() - 1;
-        s.pending_shell_tabs.push_back(next_tab);
+        s.host.enqueue_shell(next_tab, None);
     }
 
     /// Crea una nueva pestaña dentro del espacio actualmente activo.
@@ -393,7 +389,7 @@ impl HerdrPlugin {
             .map(|tab| (tab.id, tab.viewer_session_id()));
         match target {
             Some((tab_id, Some(session_id))) => {
-                s.close_session_requested = Some(session_id);
+                s.host.request_close(session_id);
                 s.restore_watched_tab(tab_id);
                 true
             }
@@ -486,11 +482,7 @@ impl Plugin for HerdrPlugin {
             s.opacity = op;
         }
         if let Some(acc) = config.get("accent") {
-            s.accent_mode = acc.to_string();
-            s.accent_stale = true;
-            if let Some(rgb) = parse_hex_color(&s.accent_mode) {
-                s.published_accent = rgb;
-            }
+            s.set_accent_mode(acc);
         }
         if let Some(width) = config.get_f32("sidebar_width") {
             s.sidebar_width = width.clamp(SIDEBAR_MIN_WIDTH, SIDEBAR_MAX_WIDTH);
@@ -508,8 +500,12 @@ impl Plugin for HerdrPlugin {
                         // nacen pendientes.
                         let is_first = parsed_spaces.is_empty();
                         let use_session_zero = is_first && !s.closed_sessions.contains(&0);
-                        let session_id = if use_session_zero { 0 } else { PENDING_SESSION };
                         let tab_id = idx + 1;
+                        let terminal = if use_session_zero {
+                            crate::state::TabTerminal::Live(0)
+                        } else {
+                            crate::state::TabTerminal::Pending
+                        };
                         if !use_session_zero {
                             pending_shells.push(tab_id);
                         }
@@ -521,11 +517,9 @@ impl Plugin for HerdrPlugin {
                             custom_color: None,
                             tabs: vec![HerdrTab {
                                 id: tab_id,
-                                title: "terminal".to_string(),
-                                session_id,
+                                title: crate::state::TabTitle::Auto("terminal".to_string()),
                                 app: None,
-                                title_locked: false,
-                                watching: None,
+                                occupant: crate::state::TabOccupant::Own(terminal),
                             }],
                             active_tab_index: 0,
                         });
@@ -558,11 +552,7 @@ impl Plugin for HerdrPlugin {
                 };
                 // Un recargado no puede dejar peticiones apuntando a pestañas
                 // que ya no existen.
-                s.pending_shell_tabs = pending_shells.into_iter().collect();
-                s.in_flight = None;
-                s.pending_viewer_tab = None;
-                s.pending_watch = None;
-                s.pending_viewer_title = None;
+                s.host.reset_for_config(pending_shells);
             }
         }
     }
@@ -571,7 +561,7 @@ impl Plugin for HerdrPlugin {
         let s = self.state.read().unwrap();
         let mut cfg = PluginConfig::new();
         cfg.set("opacity", s.opacity);
-        cfg.set("accent", s.accent_mode.clone());
+        cfg.set("accent", s.accent_mode().as_config_value());
         cfg.set("sidebar_width", s.sidebar_width);
         let spaces_str = s
             .spaces

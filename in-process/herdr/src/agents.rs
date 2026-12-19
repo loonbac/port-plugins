@@ -37,6 +37,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::SystemTime;
 
+use crate::presence::TaskEnd;
+
 /// Cuántos subagentes se pintan a la vez por defecto.
 pub const DEFAULT_VISIBLE_LIMIT: usize = 6;
 
@@ -108,7 +110,7 @@ impl AgentStatus {
     /// Mapeo de los estados crudos: `running`; `queued`/`pending`; `waiting`;
     /// `completed`/`done`/`finished`/`success`; `failed`/`error`/`aborted`/
     /// `cancelled`/`canceled`; cualquier otro queda como `Unknown`.
-    fn parse(raw: &str) -> Self {
+    pub(crate) fn parse(raw: &str) -> Self {
         match raw.trim().to_lowercase().as_str() {
             "running" | "in_progress" | "active" => Self::Running,
             "queued" | "pending" => Self::Queued,
@@ -155,13 +157,13 @@ fn order(entries: &mut [AgentEntry]) {
 ///
 /// Las activas siempre; las terminadas solo mientras su `endedAt` cae dentro de
 /// la gracia. Una tarea terminada sin `endedAt` no se pinta.
-fn is_visible(status: &AgentStatus, ended_at: Option<u64>, now_ms: u64) -> bool {
+fn is_visible(status: &AgentStatus, end: TaskEnd, now_ms: u64) -> bool {
     if status.is_live() {
         return true;
     }
-    match ended_at {
-        Some(ended) => now_ms >= ended && now_ms - ended <= FINISHED_GRACE_MS,
-        None => false,
+    match end {
+        TaskEnd::Ended(ended) => now_ms >= ended && now_ms - ended <= FINISHED_GRACE_MS,
+        TaskEnd::Open => false,
     }
 }
 
@@ -261,15 +263,14 @@ fn scan_presence(presence_dir: &Path, now_ms: u64) -> Vec<AgentEntry> {
     let mut out: Vec<AgentEntry> = Vec::new();
     for session in crate::presence::read_live_sessions(presence_dir, now_ms) {
         for task in session.tasks {
-            let status = AgentStatus::parse(&task.status);
-            if !is_visible(&status, task.ended_at, now_ms) {
+            if !is_visible(&task.status, task.end, now_ms) {
                 continue;
             }
             out.push(AgentEntry {
                 id: task.id,
                 agent: task.agent,
                 label: task.label,
-                status,
+                status: task.status,
                 last_activity_at: task.last_activity_at,
                 last_step: task.last_step,
                 session_hash: session.session_hash.clone(),
@@ -336,35 +337,23 @@ pub fn spawn_background_refresher(
 
                 // ── 2. Acento del sistema ──────────────────────────────────
                 // 2a. Leemos el modo de acento con lock de lectura breve.
-                let (accent_mode, accent_stale, last_accent_fetch_ms) = {
+                let (accent_mode, should_refresh_accent) = {
                     let s = arc_state.read().unwrap();
-                    (
-                        s.accent_mode.clone(),
-                        s.accent_stale,
-                        s.last_accent_fetch_ms,
-                    )
+                    (s.accent_mode(), s.accent_due(now))
                 };
                 drop(arc_state);
 
-                let should_refresh_accent = accent_stale
-                    || now.saturating_sub(last_accent_fetch_ms) >= crate::state::ACCENT_TTL_MS;
-
                 if should_refresh_accent {
                     // 2b. Lectura de disco de acento COMPLETAMENTE FUERA de locks.
-                    let resolved = if accent_mode.to_lowercase() == "auto" {
-                        crate::color::system_accent_color()
-                    } else if let Some(rgb) = crate::color::parse_hex_color(&accent_mode) {
-                        rgb
-                    } else {
-                        crate::color::system_accent_color()
+                    let resolved = match accent_mode {
+                        crate::state::AccentMode::Auto => crate::color::system_accent_color(),
+                        crate::state::AccentMode::Fixed(rgb) => rgb,
                     };
 
                     // 2c. Publicación bajo lock breve de escritura.
                     if let Some(arc) = weak_state.upgrade() {
                         let mut s = arc.write().unwrap();
-                        s.published_accent = resolved;
-                        s.accent_stale = false;
-                        s.last_accent_fetch_ms = now;
+                        s.sample_accent(now, resolved);
                     } else {
                         break;
                     }
@@ -413,7 +402,7 @@ pub fn spawn_background_refresher(
                                     .enumerate()
                                     .filter_map(|(idx, space)| {
                                         let matches = space.tabs.iter().any(|t| {
-                                            s.session_cwds.get(&t.session_id) == Some(&cwd)
+                                            s.session_cwds.get(&t.session_id().unwrap_or(usize::MAX)) == Some(&cwd)
                                         });
                                         matches.then_some(idx)
                                     })

@@ -20,7 +20,7 @@ use port_plugin_api::LayoutHook;
 use port_plugin_api::RunningApp;
 
 use crate::anim::{CARD_HEIGHT, CARD_PITCH};
-use crate::state::{HerdrSpace, HerdrTab, SPACE_DRAG_THRESHOLD};
+use crate::state::{HerdrSpace, HerdrTab, SPACE_DRAG_THRESHOLD, TabOccupant, TabTerminal, TabTitle};
 use crate::tests::{empty_presence, seed_watch_agent_with};
 use crate::{HerdrPlugin, SIDEBAR_DEFAULT_WIDTH};
 
@@ -59,11 +59,9 @@ fn espacio(id: usize, nombre: &str, branch: &str, tabs: Vec<HerdrTab>) -> HerdrS
 fn pestana(id: usize, titulo: &str) -> HerdrTab {
     HerdrTab {
         id,
-        title: titulo.to_string(),
-        session_id: 0,
+        title: TabTitle::Auto(titulo.to_string()),
         app: None,
-        title_locked: false,
-        watching: None,
+        occupant: TabOccupant::Own(TabTerminal::Live(0)),
     }
 }
 
@@ -424,7 +422,7 @@ async fn una_tarjeta_con_agente_blocked_pinta_su_marcador(cx: &mut TestAppContex
         s.spaces[0] = espacio(1, "space-1", "main", tabs);
         // Segundo espacio para que la barra se dibuje fija
         let mut p = pestana(10, "pi");
-        p.session_id = 10;
+        p.occupant = TabOccupant::Own(TabTerminal::Live(10));
         s.spaces.push(espacio(2, "space-2", "main", vec![p]));
         s.agents
             .insert(10, (port_plugin_api::AgentState::Blocked, false));
