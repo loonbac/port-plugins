@@ -32,11 +32,20 @@ struct Client {
     out: ClientSink,
     /// Sesión que está mirando.
     focus: usize,
-    /// `true` cuando todavía hay que mandarle la foto completa de esa sesión.
+    /// Si todavía hay que mandarle la foto completa de esa sesión.
     ///
-    /// Pasa al entrar y cada vez que cambia de sesión: una diferencia sólo tiene
-    /// sentido sobre algo que el cliente ya vio.
-    needs_full: bool,
+    /// Pasa a `NeedsFull` al entrar y cada vez que cambia de sesión: una
+    /// diferencia sólo tiene sentido sobre algo que el cliente ya vio.
+    feed: ClientFeed,
+}
+
+/// Modo de alimentación de un cliente respecto de la sesión que mira.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ClientFeed {
+    /// La próxima respuesta es la foto completa.
+    NeedsFull,
+    /// Ya recibió una foto completa; sólo viajan las diferencias.
+    Streaming,
 }
 
 /// Estado compartido entre el hilo de render y los clientes.
@@ -83,7 +92,7 @@ impl Bridge {
             Client {
                 out: out.clone(),
                 focus,
-                needs_full: true,
+                feed: ClientFeed::NeedsFull,
             },
         );
         let _ = out.send(ServerMessage::Layout { layout });
@@ -95,7 +104,7 @@ impl Bridge {
         if let Some(rows) = snapshot {
             let _ = out.send(frame_message(focus, columns, cursor, &rows, rows.clone()));
             if let Some(entry) = shared.clients.get_mut(&id) {
-                entry.needs_full = false;
+                entry.feed = ClientFeed::Streaming;
             }
         }
         id
@@ -143,7 +152,7 @@ impl Bridge {
                     entry.focus = session;
                     // Al cambiar de sesión hace falta una foto nueva: lo que se
                     // mandó de la anterior no dice nada de ésta.
-                    entry.needs_full = true;
+                    entry.feed = ClientFeed::NeedsFull;
                 }
                 if let Some(rows) = snapshot {
                     if let Some(entry) = shared.clients.get_mut(&client) {
@@ -154,7 +163,7 @@ impl Bridge {
                             &rows,
                             rows.clone(),
                         ));
-                        entry.needs_full = false;
+                        entry.feed = ClientFeed::Streaming;
                     }
                 }
                 true
@@ -194,12 +203,11 @@ impl Bridge {
             if client.focus != session {
                 continue;
             }
-            let payload = if client.needs_full {
-                rows.clone()
-            } else {
-                delta.clone()
+            let payload = match client.feed {
+                ClientFeed::NeedsFull => rows.clone(),
+                ClientFeed::Streaming => delta.clone(),
             };
-            client.needs_full = false;
+            client.feed = ClientFeed::Streaming;
             let _ = client
                 .out
                 .send(frame_message(session, columns, cursor, &rows, payload));

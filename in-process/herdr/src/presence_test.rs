@@ -2,6 +2,7 @@
 //! sin GPUI y sin tocar el contrato real de la máquina del desarrollador.
 
 use super::presence::*;
+use crate::agents::AgentStatus;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, UNIX_EPOCH};
@@ -134,7 +135,7 @@ fn parsea_un_header_valido() {
     assert_eq!(session.incarnation, INCARNATION);
     assert_eq!(session.label, "sesion de prueba");
     assert_eq!(session.heartbeat, 1_000_000);
-    assert!(session.thread_available);
+    assert_eq!(session.activity, PresenceActivity::Available);
     assert!(session.tasks.is_empty());
 }
 
@@ -204,14 +205,14 @@ fn lee_una_sesion_viva_con_sus_tareas() {
     let sessions = read_live_sessions(&dir, AHORA);
     assert_eq!(sessions.len(), 1, "la sesión viva debe salir");
     let session = &sessions[0];
-    assert!(session.thread_available);
+    assert_eq!(session.activity, PresenceActivity::Available);
     assert_eq!(session.tasks.len(), 2);
     assert_eq!(session.tasks[0].id, "t_abc123");
-    assert_eq!(session.tasks[0].status, "running");
-    assert_eq!(session.tasks[0].ended_at, None);
+    assert_eq!(session.tasks[0].status, AgentStatus::Running);
+    assert_eq!(session.tasks[0].end, TaskEnd::Open);
     assert_eq!(session.tasks[0].last_activity_at, 4000);
     assert_eq!(session.tasks[1].id, "t_fin");
-    assert_eq!(session.tasks[1].ended_at, Some(4200));
+    assert_eq!(session.tasks[1].end, TaskEnd::Ended(4200));
 }
 
 #[test]
@@ -289,7 +290,7 @@ fn unavailable_activity_too_large_no_lee_la_actividad() {
 
     let sessions = read_live_sessions(&dir, AHORA);
     assert_eq!(sessions.len(), 1, "la sesión no se pierde");
-    assert!(!sessions[0].thread_available);
+    assert_eq!(sessions[0].activity, PresenceActivity::Unavailable);
     assert!(sessions[0].tasks.is_empty());
 }
 
@@ -311,7 +312,7 @@ fn un_unavailable_desconocido_tampoco_lee_la_actividad() {
 
     let sessions = read_live_sessions(&dir, AHORA);
     assert_eq!(sessions.len(), 1);
-    assert!(!sessions[0].thread_available);
+    assert_eq!(sessions[0].activity, PresenceActivity::Unavailable);
     assert!(sessions[0].tasks.is_empty());
 }
 
@@ -322,7 +323,7 @@ fn una_actividad_ausente_no_pierde_la_sesion() {
 
     let sessions = read_live_sessions(&dir, AHORA);
     assert_eq!(sessions.len(), 1);
-    assert!(!sessions[0].thread_available);
+    assert_eq!(sessions[0].activity, PresenceActivity::Unavailable);
     assert!(sessions[0].tasks.is_empty());
 }
 
@@ -337,7 +338,7 @@ fn una_actividad_con_identidad_distinta_no_aporta_tareas() {
 
     let sessions = read_live_sessions(&dir, AHORA);
     assert_eq!(sessions.len(), 1);
-    assert!(!sessions[0].thread_available);
+    assert_eq!(sessions[0].activity, PresenceActivity::Unavailable);
     assert!(sessions[0].tasks.is_empty());
 }
 
@@ -349,7 +350,7 @@ fn una_actividad_rota_no_rompe() {
 
     let sessions = read_live_sessions(&dir, AHORA);
     assert_eq!(sessions.len(), 1);
-    assert!(!sessions[0].thread_available);
+    assert_eq!(sessions[0].activity, PresenceActivity::Unavailable);
 }
 
 // ── Tareas ─────────────────────────────────────────────────────────────────
@@ -370,7 +371,7 @@ fn un_estado_desconocido_omite_solo_su_tarea() {
 
     let sessions = read_live_sessions(&dir, AHORA);
     assert_eq!(sessions.len(), 1);
-    assert!(sessions[0].thread_available);
+    assert_eq!(sessions[0].activity, PresenceActivity::Available);
     let ids: Vec<&str> = sessions[0]
         .tasks
         .iter()
@@ -439,8 +440,7 @@ fn un_item_de_herramienta_tolera_cada_campo_ausente() {
             call_id,
             name,
             output,
-            running,
-            is_error,
+            outcome,
         } = &tasks[0].thread[0]
         else {
             panic!("el item debe seguir siendo una herramienta");
@@ -448,8 +448,7 @@ fn un_item_de_herramienta_tolera_cada_campo_ausente() {
         assert_eq!(call_id, if ausente == "callId" { "" } else { "c1" });
         assert_eq!(name, if ausente == "name" { "" } else { "bash" });
         assert_eq!(output, if ausente == "output" { "" } else { "salida" });
-        assert_eq!(*running, ausente != "running");
-        assert_eq!(*is_error, ausente != "isError");
+        assert_eq!(*outcome, ToolOutcome::from_flags(ausente != "running", ausente != "isError"));
     }
 
     // Un `null` explícito cae igual que un campo ausente.
@@ -467,8 +466,7 @@ fn un_item_de_herramienta_tolera_cada_campo_ausente() {
             call_id: String::new(),
             name: String::new(),
             output: String::new(),
-            running: false,
-            is_error: false,
+            outcome: ToolOutcome::Ok,
         }
     );
 }
@@ -593,8 +591,7 @@ fn parsea_una_actividad_realista_con_hilos() {
             call_id: "c1".to_string(),
             name: "read".to_string(),
             output: "contenido".to_string(),
-            running: false,
-            is_error: false,
+            outcome: ToolOutcome::Ok,
         }
     );
     assert_eq!(
@@ -603,8 +600,7 @@ fn parsea_una_actividad_realista_con_hilos() {
             call_id: "c2".to_string(),
             name: "bash".to_string(),
             output: String::new(),
-            running: true,
-            is_error: false,
+            outcome: ToolOutcome::Running,
         }
     );
     assert_eq!(
@@ -613,8 +609,7 @@ fn parsea_una_actividad_realista_con_hilos() {
             call_id: "c3".to_string(),
             name: "grep".to_string(),
             output: "boom".to_string(),
-            running: false,
-            is_error: true,
+            outcome: ToolOutcome::Failed,
         }
     );
 }
@@ -655,7 +650,7 @@ fn un_started_at_o_ended_at_invalido_omite_su_tarea() {
     let tasks = parse_activity(&activity, &session).expect("parsea");
     assert_eq!(tasks.len(), 1);
     assert_eq!(tasks[0].id, "t_ok");
-    assert_eq!(tasks[0].ended_at, Some(5000));
+    assert_eq!(tasks[0].end, TaskEnd::Ended(5000));
 }
 
 // ── Prefiltro por mtime ────────────────────────────────────────────────────
