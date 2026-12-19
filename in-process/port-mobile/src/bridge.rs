@@ -110,11 +110,11 @@ impl Bridge {
     ///
     /// Devuelve `true` si el pedido cambia qué hay que mostrar, para que el
     /// plugin vuelva a anunciar lo que mira.
-    pub fn handle(&self, client: u64, message: ClientMessage) -> bool {
+    pub fn accept_client_message(&self, client: u64, message: ClientMessage) -> bool {
         let mut shared = self.lock();
         match message {
-            ClientMessage::Input { session, data } => {
-                shared.input.push((session, data.into_bytes()));
+            ClientMessage::Input { session, text } => {
+                shared.input.push((session, text.into_bytes()));
                 false
             }
             ClientMessage::Resize {
@@ -399,7 +399,7 @@ mod tests {
         let cliente = puente.join(tx, layout(), 7);
         let _ = rx.try_recv().expect("layout");
 
-        assert!(puente.handle(cliente, ClientMessage::Focus { session: 9 }));
+        assert!(puente.accept_client_message(cliente, ClientMessage::Focus { session: 9 }));
         match rx.try_recv().expect("foto de la sesión nueva") {
             ServerMessage::Frame {
                 session, changed, ..
@@ -436,14 +436,14 @@ mod tests {
         let (tx, _rx): (ClientSink, Receiver<ServerMessage>) = channel();
         let cliente = puente.join(tx, layout(), 7);
 
-        puente.handle(
+        puente.accept_client_message(
             cliente,
             ClientMessage::Input {
                 session: 7,
-                data: "ls\n".to_string(),
+                text: "ls\n".to_string(),
             },
         );
-        puente.handle(
+        puente.accept_client_message(
             cliente,
             ClientMessage::Resize {
                 session: 7,

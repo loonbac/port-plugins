@@ -22,16 +22,10 @@ pub fn system_accent_color() -> Rgb {
 }
 
 /// Parsea una cadena hexadecimal en formato `#RRGGBB` o `RRGGBB`.
-pub fn parse_hex_color(hex: &str) -> Option<Rgb> {
-    let clean = hex.strip_prefix('#').unwrap_or(hex).trim();
-    if clean.len() != 6 {
-        return None;
-    }
-    let r = u8::from_str_radix(&clean[0..2], 16).ok()?;
-    let g = u8::from_str_radix(&clean[2..4], 16).ok()?;
-    let b = u8::from_str_radix(&clean[4..6], 16).ok()?;
-    Some(Rgb::new(r, g, b))
-}
+///
+/// La regla es la del anfitrión (`port_plugin_api::native`): una sola
+/// definición para todos los plugins que leen un color de la configuración.
+pub use port_plugin_api::native::parse_hex_color;
 
 pub(crate) fn to_hsla(rgb_val: Rgb) -> gpui::Hsla {
     let packed = ((rgb_val.r as u32) << 16) | ((rgb_val.g as u32) << 8) | (rgb_val.b as u32);

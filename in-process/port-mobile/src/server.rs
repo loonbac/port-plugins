@@ -82,7 +82,7 @@ pub fn serve(
                 let _ = thread::Builder::new()
                     .name("port-mobile-client".to_string())
                     .spawn(move || {
-                        let _ = handle_connection(stream, &config, &bridge, &view);
+                        let _ = serve_connection(stream, &config, &bridge, &view);
                     });
             }
         })
@@ -100,7 +100,7 @@ pub fn spawn(
 }
 
 /// Atiende una conexión: una petición, una respuesta.
-pub fn handle_connection(
+pub fn serve_connection(
     mut stream: TcpStream,
     config: &ServerConfig,
     bridge: &Arc<Bridge>,

@@ -28,9 +28,13 @@ revisión nativa y entrega están en el `AGENTS.md` global y no se repiten aquí
     `cargo fmt --all -- --check`.
   - Build: `cargo build --workspace`; el CLI excluido, `cargo build --manifest-path
     plugins/herdr-cli/Cargo.toml`.
-- **Checks:** no hay `ci/` ni `.github/workflows/` ni `clippy.toml`/`rustfmt.toml`
-  propios: valen los valores por defecto de `rustfmt` y `clippy -D warnings`. El único
-  check automático es `cargo test --workspace` corrido a mano; no hay CI.
+- **Checks:** `rustfmt` y `clippy -D warnings` con los valores por defecto (sin
+  `clippy.toml` ni `rustfmt.toml`), más una regla propia en `[workspace.lints.clippy]`
+  del `Cargo.toml` raíz: `wildcard_enum_match_arm = "deny"` (cada crate la hereda con
+  `[lints] workspace = true`; en pruebas que comparan con `panic!` se permite con un
+  `#![allow(clippy::wildcard_enum_match_arm)]` acotado al archivo o módulo de prueba).
+  No hay `ci/` ni `.github/workflows/`: el único check automático es
+  `cargo test --workspace` corrido a mano; no hay CI.
 - **CI local:** no instalado (`ci/ci-local` no existe en este repo; ver sección 7, paso 2).
   Las comprobaciones se corren en `nixos-laptop` por Tailscale (`loonbac@100.81.168.104`).
 - **Verificación visual:** un plugin se ve dentro de PORT, no en este repo; el recetario

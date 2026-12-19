@@ -303,11 +303,11 @@ mod tests {
             7,
         );
 
-        puente.handle(
+        puente.accept_client_message(
             cliente,
             ClientMessage::Input {
                 session: 7,
-                data: "ls\n".to_string(),
+                text: "ls\n".to_string(),
             },
         );
 

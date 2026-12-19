@@ -96,7 +96,7 @@ fn run(
                 if let Ok(message) = serde_json::from_str::<ClientMessage>(&text) {
                     // El cambio de foco ya dejó su foto nueva en el canal, así
                     // que la próxima vuelta la manda.
-                    let _ = bridge.handle(client, message);
+                    let _ = bridge.accept_client_message(client, message);
                 }
             }
             // Cerrar es la forma educada de irse.
@@ -249,7 +249,7 @@ mod tests {
 
         let mensaje = ClientMessage::Input {
             session: 7,
-            data: "ls\n".to_string(),
+            text: "ls\n".to_string(),
         };
         socket
             .send(Message::Text(
