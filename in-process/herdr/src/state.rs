@@ -505,6 +505,70 @@ impl HostQueue {
     }
 }
 
+/// Modo de acento elegido en la configuración: automático (wallpaper de NixOS) o
+/// un color fijo ya parseado.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AccentMode {
+    /// Lee el acento del wallpaper (`~/.config/mpvpaper/accent.txt`).
+    Auto,
+    /// Color fijo elegido en la configuración.
+    Fixed(Rgb),
+}
+
+impl AccentMode {
+    /// Parsea el valor de configuración: `"auto"` o un color `#rrggbb`/`rrggbb`.
+    /// Cualquier otro texto cae a `Auto`, igual que antes.
+    pub fn parse(raw: &str) -> Self {
+        if raw.trim().eq_ignore_ascii_case("auto") {
+            Self::Auto
+        } else {
+            match crate::color::parse_hex_color(raw) {
+                Some(rgb) => Self::Fixed(rgb),
+                None => Self::Auto,
+            }
+        }
+    }
+
+    /// Valor que se guarda en la configuración.
+    pub fn as_config_value(self) -> String {
+        match self {
+            Self::Auto => "auto".to_string(),
+            Self::Fixed(rgb) => format!("#{:02x}{:02x}{:02x}", rgb.r, rgb.g, rgb.b),
+        }
+    }
+}
+
+/// Última muestra del acento publicada para lecturas puras en memoria.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AccentSample {
+    /// Muestra vigente leída en `fetched_ms`.
+    Fresh { rgb: Rgb, fetched_ms: u64 },
+    /// El modo cambió después de leer: hay que volver a muestrear, pero se
+    /// sigue pintando `rgb` mientras tanto.
+    Stale { rgb: Rgb, fetched_ms: u64 },
+}
+
+impl AccentSample {
+    /// Color publicado.
+    pub fn rgb(self) -> Rgb {
+        match self {
+            Self::Fresh { rgb, .. } | Self::Stale { rgb, .. } => rgb,
+        }
+    }
+
+    /// Momento de la última lectura.
+    pub fn fetched_ms(self) -> u64 {
+        match self {
+            Self::Fresh { fetched_ms, .. } | Self::Stale { fetched_ms, .. } => fetched_ms,
+        }
+    }
+
+    /// `true` si el modo cambió y hay que releer.
+    pub fn is_stale(self) -> bool {
+        matches!(self, Self::Stale { .. })
+    }
+}
+
 /// Tope de tokens vigentes por panel, copiado del contrato de herdr (C11).
 pub(crate) const MAX_PANEL_TOKENS: usize = 32;
 
@@ -706,7 +770,8 @@ pub struct HerdrState {
     /// transparencia global la decide el plugin de la tienda, no herdr; esta
     /// opacidad solo añade un tinte opcional encima (diseño de herdr).
     pub opacity: f32,
-    pub accent_mode: String,
+    pub(crate) accent_mode: AccentMode,
+    pub(crate) accent_sample: AccentSample,
     /// Cola única de pedidos al host.
     pub(crate) host: HostQueue,
     /// Ids de sesiones que el núcleo ya cerró. Nunca se reutilizan, así que el
@@ -722,12 +787,6 @@ pub struct HerdrState {
     pub(crate) next_space_num: usize,
     /// Próximo id de espacio. No se reutiliza nunca (ver `HerdrSpace::id`).
     pub(crate) next_space_id: usize,
-    /// Color de acento publicado por el hilo de fondo para lecturas de memoria puras sin E/S.
-    pub published_accent: Rgb,
-    /// Indica que el modo de acento cambió y debe republicarse pronto.
-    pub(crate) accent_stale: bool,
-    /// Momento en milisegundos en que el hilo de fondo leyó el acento por última vez.
-    pub(crate) last_accent_fetch_ms: u64,
     /// Caché del directorio de trabajo de cada sesión para evitar I/O redundante.
     pub(crate) session_cwds: HashMap<usize, PathBuf>,
     /// Caché de la rama git por directorio de trabajo: `(rama, timestamp_ms)`.
@@ -775,7 +834,61 @@ impl HerdrState {
     /// directamente el valor publicado por el hilo en segundo plano, por lo que es
     /// completamente seguro llamarlo mientras se retiene un `RwLockReadGuard`.
     pub fn effective_accent(&self) -> Rgb {
-        self.published_accent
+        self.accent_sample.rgb()
+    }
+
+    /// Modo de acento vigente.
+    pub fn accent_mode(&self) -> AccentMode {
+        self.accent_mode
+    }
+
+    /// Fija el modo de acento desde la configuración.
+    ///
+    /// Marca la muestra como `Stale` (hay que releer) y, si el modo es un color
+    /// fijo, publica ese color ya mismo: el cambio se ve en el siguiente cuadro.
+    pub(crate) fn set_accent_mode(&mut self, raw: &str) {
+        self.accent_mode = AccentMode::parse(raw);
+        let rgb = match self.accent_mode {
+            AccentMode::Fixed(rgb) => rgb,
+            AccentMode::Auto => self.accent_sample.rgb(),
+        };
+        self.accent_sample = AccentSample::Stale {
+            rgb,
+            fetched_ms: self.accent_sample.fetched_ms(),
+        };
+    }
+
+    /// `true` si toca releer el acento: el modo cambió o venció el TTL.
+    pub(crate) fn accent_due(&self, now_ms: u64) -> bool {
+        self.accent_sample.is_stale()
+            || now_ms.saturating_sub(self.accent_sample.fetched_ms()) >= ACCENT_TTL_MS
+    }
+
+    /// Transición única de la muestra: publica el color resuelto y la marca de
+    /// tiempo. Solo la llama el hilo de fondo tras resolver el modo.
+    pub(crate) fn sample_accent(&mut self, now_ms: u64, resolved: Rgb) {
+        self.accent_sample = AccentSample::Fresh {
+            rgb: resolved,
+            fetched_ms: now_ms,
+        };
+    }
+
+    /// Ajusta la marca de tiempo de la muestra ya publicada al arranque, para
+    /// que el primer refresco del hilo espere el TTL en vez de leer dos veces.
+    pub(crate) fn mark_accent_fetched(&mut self, now_ms: u64) {
+        let rgb = self.accent_sample.rgb();
+        let stale = self.accent_sample.is_stale();
+        self.accent_sample = if stale {
+            AccentSample::Stale {
+                rgb,
+                fetched_ms: now_ms,
+            }
+        } else {
+            AccentSample::Fresh {
+                rgb,
+                fetched_ms: now_ms,
+            }
+        };
     }
 
     /// Retargetea la pestaña activa del espacio activo al visor de un subagente
@@ -1181,7 +1294,7 @@ impl Default for HerdrState {
             active_space_index: 0,
             spaces: vec![default_space()],
             opacity: 0.0,
-            accent_mode: "auto".to_string(),
+            accent_mode: AccentMode::Auto,
             host: HostQueue::default(),
             closed_sessions: HashSet::new(),
             sidebar_width: SIDEBAR_DEFAULT_WIDTH,
@@ -1190,9 +1303,10 @@ impl Default for HerdrState {
             next_tab_id: 2,
             next_space_num: 2,
             next_space_id: 2,
-            published_accent: system_accent_color(),
-            accent_stale: false,
-            last_accent_fetch_ms: crate::agents::now_ms(),
+            accent_sample: AccentSample::Fresh {
+                rgb: system_accent_color(),
+                fetched_ms: crate::agents::now_ms(),
+            },
             session_cwds: HashMap::new(),
             git_branch_cache: HashMap::new(),
             agents: HashMap::new(),

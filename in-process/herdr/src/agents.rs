@@ -336,35 +336,23 @@ pub fn spawn_background_refresher(
 
                 // ── 2. Acento del sistema ──────────────────────────────────
                 // 2a. Leemos el modo de acento con lock de lectura breve.
-                let (accent_mode, accent_stale, last_accent_fetch_ms) = {
+                let (accent_mode, should_refresh_accent) = {
                     let s = arc_state.read().unwrap();
-                    (
-                        s.accent_mode.clone(),
-                        s.accent_stale,
-                        s.last_accent_fetch_ms,
-                    )
+                    (s.accent_mode(), s.accent_due(now))
                 };
                 drop(arc_state);
 
-                let should_refresh_accent = accent_stale
-                    || now.saturating_sub(last_accent_fetch_ms) >= crate::state::ACCENT_TTL_MS;
-
                 if should_refresh_accent {
                     // 2b. Lectura de disco de acento COMPLETAMENTE FUERA de locks.
-                    let resolved = if accent_mode.to_lowercase() == "auto" {
-                        crate::color::system_accent_color()
-                    } else if let Some(rgb) = crate::color::parse_hex_color(&accent_mode) {
-                        rgb
-                    } else {
-                        crate::color::system_accent_color()
+                    let resolved = match accent_mode {
+                        crate::state::AccentMode::Auto => crate::color::system_accent_color(),
+                        crate::state::AccentMode::Fixed(rgb) => rgb,
                     };
 
                     // 2c. Publicación bajo lock breve de escritura.
                     if let Some(arc) = weak_state.upgrade() {
                         let mut s = arc.write().unwrap();
-                        s.published_accent = resolved;
-                        s.accent_stale = false;
-                        s.last_accent_fetch_ms = now;
+                        s.sample_accent(now, resolved);
                     } else {
                         break;
                     }

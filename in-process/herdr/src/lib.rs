@@ -179,13 +179,11 @@ impl HerdrPlugin {
         let now = agents::now_ms();
         watcher.entries(now);
         let agents = Arc::new(std::sync::Mutex::new(watcher));
-        let initial_state = HerdrState {
-            last_accent_fetch_ms: now,
-            panel_env: crate::state::PanelEnv {
-                socket: panel_socket_path(),
-                bin: resolve_panel_bin(),
-            },
-            ..HerdrState::default()
+        let mut initial_state = HerdrState::default();
+        initial_state.mark_accent_fetched(now);
+        initial_state.panel_env = crate::state::PanelEnv {
+            socket: panel_socket_path(),
+            bin: resolve_panel_bin(),
         };
         let state = Arc::new(RwLock::new(initial_state));
         agents::spawn_background_refresher(&agents, &state);
@@ -484,11 +482,7 @@ impl Plugin for HerdrPlugin {
             s.opacity = op;
         }
         if let Some(acc) = config.get("accent") {
-            s.accent_mode = acc.to_string();
-            s.accent_stale = true;
-            if let Some(rgb) = parse_hex_color(&s.accent_mode) {
-                s.published_accent = rgb;
-            }
+            s.set_accent_mode(acc);
         }
         if let Some(width) = config.get_f32("sidebar_width") {
             s.sidebar_width = width.clamp(SIDEBAR_MIN_WIDTH, SIDEBAR_MAX_WIDTH);
@@ -567,7 +561,7 @@ impl Plugin for HerdrPlugin {
         let s = self.state.read().unwrap();
         let mut cfg = PluginConfig::new();
         cfg.set("opacity", s.opacity);
-        cfg.set("accent", s.accent_mode.clone());
+        cfg.set("accent", s.accent_mode().as_config_value());
         cfg.set("sidebar_width", s.sidebar_width);
         let spaces_str = s
             .spaces
