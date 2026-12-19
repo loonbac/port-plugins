@@ -53,9 +53,6 @@ pub struct Tuning {
     /// El acotado por tamaño de celda no es asunto del plugin: PORT lo aplica
     /// con sus métricas antes de pintar, así que aquí el valor viaja tal cual.
     pub corner_radius_px: f32,
-    /// Distancia máxima, en celdas, para dibujar estela. Un salto mayor es un
-    /// repintado (scroll, cambio de viewport) y no lleva trazo.
-    pub max_trail_cells: f32,
 }
 
 impl Default for Tuning {
@@ -66,7 +63,6 @@ impl Default for Tuning {
             duration_ms: 120,
             trail_strength: 0.30,
             corner_radius_px: 2.0,
-            max_trail_cells: 2.0,
         }
     }
 }
@@ -286,14 +282,8 @@ impl Animator {
             from_y + (to_y - from_y) * eased,
         );
 
-        // Un salto de más de un par de celdas no es un desplazamiento del
-        // cursor: es un repintado (scroll, cambio de viewport, `clear`).
-        // Arrastrar ahí sería un trazo largo que no corresponde a ningún gesto.
-        let distance = (to_x - from_x).abs().max((to_y - from_y).abs());
-        let max_distance = tuning.max_trail_cells.max(0.0);
-        if max_distance > 0.0 && distance > max_distance {
-            return None;
-        }
+        // Sin límite de distancia: el shader tampoco lo tiene. Un salto largo
+        // (`clear`, Ctrl+U, clic) recorre el mismo tramo y deja la misma estela.
 
         // El fade apaga la estela a medida que el cursor llega.
         let opacity = (1.0 - raw).clamp(0.0, 1.0) * strength;
@@ -421,17 +411,19 @@ mod tests {
         assert_eq!(a.overlay(0, &tuning).unwrap().trail, None);
     }
 
-    /// S3/design: un salto grande es un repintado, no un desplazamiento.
+    /// S3: un salto grande también deja estela, como en el shader (que no
+    /// limita la distancia). Es el caso de `clear` o Ctrl+U.
     #[test]
-    fn long_jump_has_no_trail() {
+    fn long_jump_keeps_trail() {
         let mut a = Animator::new();
         a.observe(Some(rect(0.0, 0.0)), 0);
         a.observe(Some(rect(0.0, 24.0)), 0);
 
-        let overlay = a.overlay(0, &Tuning::default()).unwrap();
-        assert_eq!(overlay.trail, None);
-        // Pero el cursor sí se interpola: el salto es real, solo la estela
-        // mentiría sobre el recorrido.
+        let t = Tuning::default();
+        let overlay = a.overlay(60, &t).unwrap();
+        let trail = overlay.trail.expect("salto largo con estela");
+        assert!(trail.opacity > 0.0);
+        assert!(trail.rect.height > 20.0);
         assert_ne!(overlay.rect, rect(0.0, 24.0));
     }
 

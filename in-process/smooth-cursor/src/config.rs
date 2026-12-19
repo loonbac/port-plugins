@@ -15,7 +15,6 @@ pub const KEY_ENABLED: &str = "enabled";
 pub const KEY_DURATION_MS: &str = "duration_ms";
 pub const KEY_TRAIL_STRENGTH: &str = "trail_strength";
 pub const KEY_CORNER_RADIUS: &str = "corner_radius";
-pub const KEY_MAX_TRAIL_CELLS: &str = "max_trail_cells";
 
 /// Rango aceptado para la duración, en milisegundos.
 ///
@@ -29,9 +28,6 @@ const TRAIL_STRENGTH_RANGE: (f32, f32) = (0.0, 1.0);
 
 /// Rango aceptado para el radio, en píxeles.
 const CORNER_RADIUS_RANGE: (f32, f32) = (0.0, 16.0);
-
-/// Rango aceptado para el salto máximo con estela, en celdas.
-const MAX_TRAIL_CELLS_RANGE: (f32, f32) = (0.0, 64.0);
 
 /// Configuración resuelta del plugin.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -68,10 +64,6 @@ impl Config {
             .set(
                 KEY_CORNER_RADIUS,
                 format!("{:.1}", self.tuning.corner_radius_px),
-            )
-            .set(
-                KEY_MAX_TRAIL_CELLS,
-                format!("{:.0}", self.tuning.max_trail_cells),
             );
         config
     }
@@ -99,10 +91,6 @@ impl Config {
 
         if let Some(radius) = config.get_f32(KEY_CORNER_RADIUS) {
             resolved.tuning.corner_radius_px = clamp_f32(radius, CORNER_RADIUS_RANGE);
-        }
-
-        if let Some(cells) = config.get_f32(KEY_MAX_TRAIL_CELLS) {
-            resolved.tuning.max_trail_cells = clamp_f32(cells, MAX_TRAIL_CELLS_RANGE);
         }
 
         resolved
@@ -144,7 +132,6 @@ mod tests {
                 duration_ms: 200,
                 trail_strength: 0.5,
                 corner_radius_px: 3.5,
-                max_trail_cells: 4.0,
             },
         };
         let parsed = Config::from_plugin_config(&original.to_plugin_config());
@@ -153,7 +140,19 @@ mod tests {
         assert_eq!(parsed.tuning.duration_ms, 200);
         assert!((parsed.tuning.trail_strength - 0.5).abs() < 1e-6);
         assert!((parsed.tuning.corner_radius_px - 3.5).abs() < 1e-6);
-        assert!((parsed.tuning.max_trail_cells - 4.0).abs() < 1e-6);
+    }
+
+    /// La clave retirada `max_trail_cells` se ignora: un bloque ya escrito
+    /// con ella no pierde el resto de su configuración.
+    #[test]
+    fn legacy_max_trail_cells_key_is_ignored() {
+        let mut raw = PluginConfig::new();
+        raw.set("max_trail_cells", "2")
+            .set(KEY_TRAIL_STRENGTH, "0.4");
+
+        let parsed = Config::from_plugin_config(&raw);
+        assert!((parsed.tuning.trail_strength - 0.4).abs() < 1e-6);
+        assert_eq!(parsed.tuning.duration_ms, 120);
     }
 
     /// Un valor ilegible no invalida el resto del bloque.
