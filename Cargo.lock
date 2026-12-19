@@ -3971,7 +3971,7 @@ dependencies = [
 name = "port-plugin-font"
 version = "0.1.0"
 dependencies = [
- "port-plugin-sdk 0.1.15 (git+https://github.com/loonbac/port.git?rev=b43dc2b0bec62bf29029e83ae478d73be3d1948a)",
+ "port-plugin-sdk 0.1.15 (git+https://github.com/loonbac/port.git?rev=acee74f0693b2c60ec2d25489666150965791c23)",
  "serde_json",
 ]
 
@@ -3979,7 +3979,7 @@ dependencies = [
 name = "port-plugin-font-zoom"
 version = "0.1.0"
 dependencies = [
- "port-plugin-sdk 0.1.15 (git+https://github.com/loonbac/port.git?rev=b43dc2b0bec62bf29029e83ae478d73be3d1948a)",
+ "port-plugin-sdk 0.1.15 (git+https://github.com/loonbac/port.git?rev=acee74f0693b2c60ec2d25489666150965791c23)",
  "serde_json",
 ]
 
@@ -3998,7 +3998,6 @@ name = "port-plugin-mobile"
 version = "0.1.0"
 dependencies = [
  "port-plugin-api",
- "port-term-core",
  "serde",
  "serde_json",
  "tungstenite",
@@ -4015,7 +4014,7 @@ dependencies = [
 [[package]]
 name = "port-plugin-sdk"
 version = "0.1.15"
-source = "git+https://github.com/loonbac/port.git?rev=b43dc2b0bec62bf29029e83ae478d73be3d1948a#b43dc2b0bec62bf29029e83ae478d73be3d1948a"
+source = "git+https://github.com/loonbac/port.git?rev=acee74f0693b2c60ec2d25489666150965791c23#acee74f0693b2c60ec2d25489666150965791c23"
 dependencies = [
  "serde",
  "serde_json",
@@ -4039,7 +4038,7 @@ dependencies = [
 name = "port-plugin-transparency"
 version = "0.1.0"
 dependencies = [
- "port-plugin-sdk 0.1.15 (git+https://github.com/loonbac/port.git?rev=b43dc2b0bec62bf29029e83ae478d73be3d1948a)",
+ "port-plugin-sdk 0.1.15 (git+https://github.com/loonbac/port.git?rev=acee74f0693b2c60ec2d25489666150965791c23)",
  "serde_json",
 ]
 

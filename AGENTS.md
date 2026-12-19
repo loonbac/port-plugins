@@ -12,9 +12,9 @@ revisión nativa y entrega están en el `AGENTS.md` global y no se repiten aquí
   compilan dentro de PORT y dependen de `port-plugin-api` (contrato de hooks); y
   `plugins/herdr-cli` queda fuera del workspace (`exclude`), con su propio `Cargo.lock`,
   porque PORT lo construye solo desde su fuente. La UI es GPUI `=0.2.2` (pin exacto: es
-  pre-1.0). Los crates de PORT (`port-term-core`, `port-plugin-api`, `port-plugin-sdk`)
-  se fijan por `git` a un tag o rev de `https://github.com/loonbac/port.git`; el `[patch]`
-  raíz los redirige a `../port/crates/...` para desarrollo local. El entorno de
+  pre-1.0). Los crates de PORT (`port-plugin-api`, `port-plugin-sdk`) se fijan por `git`
+  a un tag o rev de `https://github.com/loonbac/port.git`; el `[patch]` raíz redirige
+  `port-plugin-api` a `../port/crates/plugin-api` para desarrollo local. El entorno de
   desarrollo es `shell.nix` (`cargo`, `rustc`, `pkg-config` y las bibliotecas nativas
   `libxcb`, `libxkbcommon`, `freetype`, `wayland`, `vulkan-loader` en rpath): fuera de
   `nix-shell` el enlazado GPUI falla.

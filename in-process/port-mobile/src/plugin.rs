@@ -173,8 +173,7 @@ fn hex(color: Rgb) -> String {
 mod tests {
     use super::*;
     use crate::protocol::{AgentView, ClientMessage, ServerMessage};
-    use port_plugin_api::{Arg, Service, ServiceError};
-    use port_term_core::frame::{Row, Run, Style};
+    use port_plugin_api::{Arg, Row, Run, Service, ServiceError, Style};
     use std::sync::mpsc::{channel, Receiver};
 
     /// Un cuadro de una fila con un tramo, para probar la conversión sin PTY.
