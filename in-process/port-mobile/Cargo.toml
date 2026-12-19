@@ -17,3 +17,6 @@ serde_json = { workspace = true }
 # `tailscale serve`. La feature `handshake` es la que trae `accept` y el apretón
 # de manos completo; sin ella no hay servidor de WebSocket.
 tungstenite = { version = "0.30.0", default-features = false, features = ["handshake"] }
+
+[lints]
+workspace = true

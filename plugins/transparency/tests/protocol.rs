@@ -5,6 +5,11 @@
 //! stdout. Además se contrasta lo declarado con `[package.metadata.port]`, que
 //! es lo que PORT lee al instalar.
 
+// Los matches de contrato distinguen el caso esperado con panic a propósito:
+// enumerar cada variante en cada assert no aporta sobre la API fijada por
+// contrato. El lint queda en deny para el código de producción.
+#![allow(clippy::wildcard_enum_match_arm)]
+
 use std::io::{BufRead, BufReader, Write};
 use std::path::Path;
 use std::process::{Command, Stdio};

@@ -21,3 +21,6 @@ gpui-ce-motion = { version = "=0.4.0", default-features = false }
 # no tendrían nada que medir. Solo afecta a las compilaciones de prueba.
 [dev-dependencies]
 gpui = { workspace = true, features = ["test-support"] }
+
+[lints]
+workspace = true

@@ -171,6 +171,8 @@ fn hex(color: Rgb) -> String {
 
 #[cfg(test)]
 mod tests {
+    // Los asserts de protocolo distinguen el mensaje esperado con panic a propósito.
+    #![allow(clippy::wildcard_enum_match_arm)]
     use super::*;
     use crate::protocol::{AgentView, ClientMessage, ServerMessage};
     use port_plugin_api::{Arg, Row, Run, Service, ServiceError, Style};

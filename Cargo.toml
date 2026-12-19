@@ -31,6 +31,12 @@ port-plugin-api = { git = "https://github.com/loonbac/port.git", rev = "acee74f0
 # protocolo y el bucle de stdio. Se fija a la misma revisión que la API in-process.
 port-plugin-sdk = { git = "https://github.com/loonbac/port.git", rev = "acee74f0693b2c60ec2d25489666150965791c23" }
 
+[workspace.lints.clippy]
+# Un `_ =>` sobre un enum de estado esconde variantes nuevas: el compilador debe
+# listar cada lugar que decide qué hacer con ellas. Se permite puntualmente en
+# pruebas que solo construyen entradas imposibles (`#[allow(..., reason = "...")]`).
+wildcard_enum_match_arm = "deny"
+
 [patch."https://github.com/loonbac/port.git"]
 # Solo el API: el núcleo no se nombra en este workspace, así que no hace falta
 # parchear una ruta que ningún crate del repo depende.

@@ -117,6 +117,8 @@ fn run(
 
 #[cfg(test)]
 mod tests {
+    // Los asserts de protocolo distinguen el mensaje esperado con panic a propósito.
+    #![allow(clippy::wildcard_enum_match_arm)]
     use super::*;
     use crate::protocol::{AgentView, RowUpdate, SpaceView, TabView, WireRun};
     use tungstenite::http::Request;

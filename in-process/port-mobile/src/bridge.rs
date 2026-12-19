@@ -277,6 +277,8 @@ fn frame_message(
 
 #[cfg(test)]
 mod tests {
+    // Los asserts de protocolo distinguen el mensaje esperado con panic a propósito.
+    #![allow(clippy::wildcard_enum_match_arm)]
     use super::*;
     use crate::protocol::{AgentView, ServerMessage, SpaceView, TabView, WireRun};
     use std::sync::mpsc::{channel, Receiver};
