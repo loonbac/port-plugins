@@ -1201,13 +1201,17 @@ impl HerdrState {
             .map(|(index, space)| {
                 let start = slot_of(space.id, &effective).unwrap_or(index);
                 let end = slot_of(space.id, &settled_order).unwrap_or(index);
-                let drag_offset = drag.filter(|drag| drag.id == space.id).map(|drag| {
-                    (start as f32 - index as f32) * CARD_PITCH + (drag.pointer_y - drag.grab_y)
-                });
+                let placement = match drag.filter(|drag| drag.id == space.id) {
+                    Some(drag) => crate::anim::Placement::Dragging {
+                        offset: (start as f32 - index as f32) * CARD_PITCH
+                            + (drag.pointer_y - drag.grab_y),
+                    },
+                    None => crate::anim::Placement::Settled,
+                };
                 CardInput {
                     id: space.id,
                     active: index == self.active_space_index,
-                    drag_offset,
+                    placement,
                     slot_delta: end as i32 - index as i32,
                 }
             })

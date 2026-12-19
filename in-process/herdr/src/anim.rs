@@ -105,6 +105,15 @@ pub(crate) fn reordered(ids: &[usize], from: usize, to: usize) -> Vec<usize> {
     out
 }
 
+/// Dónde está la tarjeta respecto del puntero en este cuadro.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum Placement {
+    /// En su ranura (o persiguiéndola con el resorte de reacomodo).
+    Settled,
+    /// Arrastrada por el puntero, en píxeles de ventana.
+    Dragging { offset: f32 },
+}
+
 /// Lo que la barra sabe de una tarjeta antes de animarla.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct CardInput {
@@ -112,10 +121,8 @@ pub(crate) struct CardInput {
     pub id: usize,
     /// Si esta tarjeta es el espacio activo.
     pub active: bool,
-    /// Desplazamiento del puntero mientras esta tarjeta se arrastra, en píxeles.
-    ///
-    /// `None` en todas las demás, que persiguen su ranura.
-    pub drag_offset: Option<f32>,
+    /// Si la tarjeta sigue al puntero o persigue su ranura.
+    pub placement: Placement,
     /// Ranuras que tiene que recorrer para llegar a su ranura visual.
     pub slot_delta: i32,
 }
@@ -170,9 +177,9 @@ impl CardMotion {
         let mut animating = false;
 
         for input in inputs {
-            let (target_y, transition) = match input.drag_offset {
-                Some(offset) => (offset, follow()),
-                None => (input.slot_delta as f32 * CARD_PITCH, shift()),
+            let (target_y, transition) = match input.placement {
+                Placement::Dragging { offset } => (offset, follow()),
+                Placement::Settled => (input.slot_delta as f32 * CARD_PITCH, shift()),
             };
             let mut motion =
                 Motion::new(Target::default().y(target_y).opacity(1.0)).transition(transition);
@@ -251,7 +258,7 @@ mod tests {
         CardInput {
             id,
             active: false,
-            drag_offset: None,
+            placement: Placement::Settled,
             slot_delta: 0,
         }
     }
@@ -344,7 +351,7 @@ mod tests {
         let mut motion = CardMotion::default();
         motion.sample(0, &[card(1)], false, false);
         let mut dragged = card(1);
-        dragged.drag_offset = Some(30.0);
+        dragged.placement = Placement::Dragging { offset: 30.0 };
         let mut t = 1_000;
         let mut frame = SpaceFrame::default();
         for _ in 0..120 {
@@ -361,7 +368,7 @@ mod tests {
         let mut motion = CardMotion::default();
         let mut t = 0;
         let mut dragged = card(1);
-        dragged.drag_offset = Some(20.0);
+        dragged.placement = Placement::Dragging { offset: 20.0 };
         for _ in 0..120 {
             t += 16;
             motion.sample(t, &[dragged], true, false);
