@@ -16,13 +16,14 @@ use crate::plugin::{SmoothCursorPlugin, PLUGIN_ID, PLUGIN_NAME};
 
 /// Traduce la forma del host al enum propio.
 ///
-/// PORT solo pinta bloque hoy, así que su enum puede crecer; lo desconocido cae
-/// a `Block`, que es la huella completa y siempre es correcta.
+/// El enum del contrato es cerrado: si crece, el compilador obliga a decidir
+/// acá qué forma animar. `Hidden` se anima como bloque porque el host lo usa
+/// para esconder el cursor nativo y la animación solo suprime el suyo.
 fn to_shape(shape: CursorShape) -> Shape {
     match shape {
         CursorShape::Beam => Shape::Beam,
         CursorShape::Underline => Shape::Underline,
-        _ => Shape::Block,
+        CursorShape::Block | CursorShape::Hidden => Shape::Block,
     }
 }
 
