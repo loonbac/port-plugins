@@ -17,7 +17,7 @@ use gpui::{
     Window,
 };
 use port_plugin_api::LayoutHook;
-use port_term_core::pty::RunningApp;
+use port_plugin_api::RunningApp;
 
 use crate::anim::{CARD_HEIGHT, CARD_PITCH};
 use crate::state::{HerdrSpace, HerdrTab, SPACE_DRAG_THRESHOLD};

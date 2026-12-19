@@ -6,8 +6,8 @@
 use std::collections::HashMap;
 use std::sync::{Arc, RwLock};
 
+use port_plugin_api::Key;
 use port_plugin_api::{InputHook, KeyAction, Plugin, Services};
-use port_term_core::input::Key;
 
 /// Definición de una combinación de teclas.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]

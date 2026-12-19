@@ -7,8 +7,8 @@ use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 
 use port_plugin_api::AgentState;
-use port_term_core::frame::Rgb;
-use port_term_core::pty::RunningApp;
+use port_plugin_api::Rgb;
+use port_plugin_api::RunningApp;
 
 use crate::anim::{drop_slot, reordered, CardInput, CardMotion, SpaceFrame, CARD_PITCH};
 use crate::color::system_accent_color;

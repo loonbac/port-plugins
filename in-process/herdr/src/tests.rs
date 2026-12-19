@@ -6,10 +6,10 @@
 use std::path::Path;
 
 use port_plugin_api::AgentState;
+use port_plugin_api::Key;
 use port_plugin_api::KeyAction;
-use port_term_core::frame::Rgb;
-use port_term_core::input::Key;
-use port_term_core::pty::RunningApp;
+use port_plugin_api::Rgb;
+use port_plugin_api::RunningApp;
 
 use crate::anim::CARD_PITCH;
 use crate::identity::{

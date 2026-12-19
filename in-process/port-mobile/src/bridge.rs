@@ -19,7 +19,7 @@ use std::collections::BTreeMap;
 use std::sync::mpsc::Sender;
 use std::sync::Mutex;
 
-use port_term_core::session::GridSize;
+use port_plugin_api::GridSize;
 
 use crate::protocol::{changed_slice, ClientMessage, CursorView, Layout, RowUpdate, ServerMessage};
 

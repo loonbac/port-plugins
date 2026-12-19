@@ -9,6 +9,7 @@
 //! de aquí son los reales, no una copia del acuerdo escrito.
 
 use port_plugin_api::hooks::{FrameView, Overlay, OverlayHook, OverlayQuad, Plugin};
+use port_plugin_api::CursorShape;
 
 use crate::anim::{CellRect, Shape};
 use crate::plugin::{SmoothCursorPlugin, PLUGIN_ID, PLUGIN_NAME};
@@ -17,8 +18,7 @@ use crate::plugin::{SmoothCursorPlugin, PLUGIN_ID, PLUGIN_NAME};
 ///
 /// PORT solo pinta bloque hoy, así que su enum puede crecer; lo desconocido cae
 /// a `Block`, que es la huella completa y siempre es correcta.
-fn to_shape(shape: port_term_core::frame::CursorShape) -> Shape {
-    use port_term_core::frame::CursorShape;
+fn to_shape(shape: CursorShape) -> Shape {
     match shape {
         CursorShape::Beam => Shape::Beam,
         CursorShape::Underline => Shape::Underline,
@@ -120,7 +120,7 @@ mod tests {
     use crate::config::{KEY_ENABLED, KEY_TRAIL_STRENGTH};
     use port_plugin_api::config::PluginConfig;
     use port_plugin_api::hooks::{CellRect as HostRect, CursorState};
-    use port_term_core::frame::{CursorShape, Rgb};
+    use port_plugin_api::{CursorShape, Rgb};
 
     fn host_rect(column: f32, row: f32) -> HostRect {
         HostRect {

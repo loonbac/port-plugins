@@ -11,9 +11,7 @@
 
 use std::sync::{Arc, Mutex};
 
-use port_plugin_api::{Plugin, Ret, Services, SpaceHook};
-use port_term_core::frame::{Frame, Rgb};
-use port_term_core::session::GridSize;
+use port_plugin_api::{Frame, GridSize, Plugin, Ret, Rgb, Services, SpaceHook};
 
 use crate::bridge::Bridge;
 use crate::protocol::{CursorView, Layout, RowUpdate, WireRun};
@@ -194,6 +192,8 @@ mod tests {
             cursor: None,
             cursor_run: None,
             display_offset: 0,
+            images: Vec::new(),
+            debug: Default::default(),
         }
     }
 

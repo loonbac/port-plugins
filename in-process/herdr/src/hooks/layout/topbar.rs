@@ -10,7 +10,7 @@ use gpui::{
     div, px, rgb, AnyElement, FontWeight, IntoElement, MouseButton, ParentElement, Styled, Window,
 };
 
-use port_term_core::frame::Rgb;
+use port_plugin_api::Rgb;
 
 use crate::color::to_hsla;
 use crate::identity::tab_identity;

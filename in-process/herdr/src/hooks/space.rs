@@ -6,7 +6,7 @@
 use std::path::Path;
 
 use port_plugin_api::{AgentState, SpaceHook};
-use port_term_core::pty::{PtyConfig, RunningApp};
+use port_plugin_api::{PtyConfig, RunningApp};
 
 use crate::state::{default_space, InFlight, WatchedTab, PENDING_SESSION};
 use crate::viewer;

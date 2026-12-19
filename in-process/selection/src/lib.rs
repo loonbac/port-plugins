@@ -10,9 +10,9 @@
 
 use std::sync::RwLock;
 
+use port_plugin_api::MousePolicy;
+use port_plugin_api::Rgb;
 use port_plugin_api::{MouseHook, Plugin, PluginConfig};
-use port_term_core::frame::Rgb;
-use port_term_core::session::MousePolicy;
 
 /// Plugin que guarda y expone la política de ratón y selección.
 pub struct SelectionPlugin {

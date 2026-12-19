@@ -5,7 +5,7 @@
 
 use std::path::Path;
 
-use port_term_core::pty::RunningApp;
+use port_plugin_api::RunningApp;
 
 use crate::state::HerdrTab;
 
