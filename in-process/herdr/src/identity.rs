@@ -78,15 +78,15 @@ pub(crate) fn app_identity(app: &RunningApp) -> (char, String) {
 /// para el usuario. Sin título fijado, manda la app (icono + nombre legible) y,
 /// en reposo, manda el título de la pestaña.
 pub(crate) fn tab_identity(tab: &HerdrTab) -> (Option<char>, String) {
-    if tab.title_locked {
-        return (None, tab.title.clone());
+    if tab.title.is_locked() {
+        return (None, tab.title.text().to_string());
     }
     match tab.app.as_ref() {
         Some(app) => {
             let (icon, label) = app_identity(app);
             (Some(icon), label)
         }
-        None => (None, tab.title.clone()),
+        None => (None, tab.title.text().to_string()),
     }
 }
 

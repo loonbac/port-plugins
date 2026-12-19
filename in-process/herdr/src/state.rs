@@ -14,66 +14,145 @@ use crate::anim::{drop_slot, reordered, CardInput, CardMotion, SpaceFrame, CARD_
 use crate::color::system_accent_color;
 use crate::report::{ReportError, ReportRequest};
 
-/// Estado original de una pestaña que el visor de un subagente está ocupando.
-///
-/// El clic no crea ninguna pestaña: retargetea la activa al visor y guarda aquí
-/// lo que el usuario tenía a la vista, para devolvérselo tal cual cuando la
-/// sesión del visor se cierre. La pestaña nunca se destruye, solo se restaura.
+/// Título de una pestaña: automático (lo fija el cwd) o bloqueado por el plugin.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct WatchedTab {
-    /// Sesión original de la pestaña, la que hay que devolverle al salir.
-    ///
-    /// `None` cuando la pestaña aún no tenía terminal (nació pendiente): no hay
-    /// ninguna sesión real a la que volver, así que al salir el visor la pestaña
-    /// pide un shell fresco en lugar de arrastrar el centinela.
-    pub session_id: Option<usize>,
+pub enum TabTitle {
+    /// Se actualiza con el nombre de la carpeta cuando cambia el cwd.
+    Auto(String),
+    /// Fijado por el plugin (por ejemplo el nombre del subagente en el visor).
+    Locked(String),
+}
+
+impl TabTitle {
+    /// Texto visible del título.
+    pub fn text(&self) -> &str {
+        match self {
+            TabTitle::Auto(text) | TabTitle::Locked(text) => text,
+        }
+    }
+
+    /// `true` si el título está fijado y no debe renombrarse por cwd.
+    pub fn is_locked(&self) -> bool {
+        matches!(self, TabTitle::Locked(_))
+    }
+
+    /// Reemplaza el texto solo cuando el título es automático.
+    fn apply_auto(&mut self, text: String) {
+        if let TabTitle::Auto(current) = self {
+            *current = text;
+        }
+    }
+}
+
+/// Terminal de una pestaña: todavía no creada o ya viva en el núcleo.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TabTerminal {
+    /// El núcleo aún no creó la sesión.
+    Pending,
+    /// Sesión viva con su id real.
+    Live(usize),
+}
+
+impl TabTerminal {
+    /// Id de sesión real, si ya existe.
+    pub fn session_id(&self) -> Option<usize> {
+        match self {
+            TabTerminal::Pending => None,
+            TabTerminal::Live(id) => Some(*id),
+        }
+    }
+}
+
+/// Terminal y título originales que el visor ocupa, para poder restaurarlos.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OwnSnapshot {
+    /// Terminal original de la pestaña.
+    pub terminal: TabTerminal,
     /// Título original de la pestaña.
-    pub title: String,
-    /// Si el título original estaba fijado por el plugin.
-    pub title_locked: bool,
+    pub title: TabTitle,
+}
+
+/// Ocupante actual de una pestaña: su propio terminal o un visor de subagente.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TabOccupant {
+    /// La pestaña muestra su propio terminal.
+    Own(TabTerminal),
+    /// La pestaña muestra (o está por mostrar) el visor de un subagente.
+    Viewer {
+        /// Sesión del visor; `Pending` mientras el núcleo no la crea.
+        session: TabTerminal,
+        /// Estado original que hay que devolver al salir del visor.
+        previous: OwnSnapshot,
+    },
 }
 
 /// Definición de una pestaña de terminal con su sesión asociada.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HerdrTab {
     pub id: usize,
-    pub title: String,
-    pub session_id: usize,
+    pub title: TabTitle,
     /// Programa que se está ejecutando en primer plano en esta pestaña.
     pub app: Option<RunningApp>,
-    /// Título fijado por el plugin y no por el directorio de trabajo.
-    ///
-    /// Lo usa la pestaña del visor de un subagente: `update_session_cwd`
-    /// renombra las pestañas normales con el nombre de la carpeta, pero pisar el
-    /// título del visor borraría el nombre del subagente que se está mirando.
-    pub title_locked: bool,
-    /// Terminal original que el visor de un subagente está ocupando, si lo hay.
-    ///
-    /// Mientras está presente, la pestaña muestra la sesión del visor en lugar
-    /// de la suya; [`WatchedTab`] conserva lo necesario para devolverla a su
-    /// terminal original cuando el visor se cierre.
-    pub watching: Option<WatchedTab>,
+    /// Quién ocupa la pestaña ahora mismo.
+    pub occupant: TabOccupant,
 }
 
 impl HerdrTab {
-    /// Sesión del visor que ocupa esta pestaña, si el núcleo ya la creó.
+    /// Sesión mostrada por la pestaña.
     ///
-    /// Antes de que exista, `session_id` sigue siendo el del terminal original
-    /// guardado en `watching`: en esa ventana la pestaña todavía muestra el
-    /// terminal del usuario y no hay visor que cerrar ni que ignorar. Una
-    /// pestaña pendiente nunca reporta un visor mientras siga en `PENDING_SESSION`.
+    /// Mientras un visor está pendiente, la pestaña sigue mostrando el terminal
+    /// original guardado en `previous`.
+    pub(crate) fn session_id(&self) -> Option<usize> {
+        match &self.occupant {
+            TabOccupant::Own(terminal) => terminal.session_id(),
+            TabOccupant::Viewer { session: TabTerminal::Live(id), .. } => Some(*id),
+            TabOccupant::Viewer { session: TabTerminal::Pending, previous } => {
+                previous.terminal.session_id()
+            }
+        }
+    }
+
+    /// Sesión del visor que ocupa esta pestaña, si el núcleo ya la creó.
     pub(crate) fn viewer_session_id(&self) -> Option<usize> {
-        let previo = self.watching.as_ref()?;
-        match previo.session_id {
-            Some(previo_id) => (self.session_id != previo_id).then_some(self.session_id),
-            None => (self.session_id != PENDING_SESSION).then_some(self.session_id),
+        match &self.occupant {
+            TabOccupant::Viewer {
+                session: TabTerminal::Live(id),
+                ..
+            } => Some(*id),
+            TabOccupant::Own(_)
+            | TabOccupant::Viewer {
+                session: TabTerminal::Pending,
+                ..
+            } => None,
+        }
+    }
+
+    /// Terminal propio de la pestaña (el que conserva su cwd).
+    pub(crate) fn own_terminal(&self) -> TabTerminal {
+        match &self.occupant {
+            TabOccupant::Own(terminal) => *terminal,
+            TabOccupant::Viewer { previous, .. } => previous.terminal,
+        }
+    }
+
+    /// Aplica el nombre de carpeta al título si el título es automático y la
+    /// pestaña es candidata (no visor en vivo, no pendiente, nombre por defecto).
+    pub(crate) fn apply_cwd_name(&mut self, folder_name: &str) {
+        if self.viewer_session_id().is_some() {
+            return;
+        }
+        if self.session_id().is_none() || self.title.is_locked() {
+            return;
+        }
+        let is_default = matches!(self.title, TabTitle::Auto(ref t) if t == "terminal" || t.starts_with("term "));
+        if is_default {
+            self.title.apply_auto(folder_name.to_string());
         }
     }
 }
 
-/// Identificador centinela para una pestaña que todavía no tiene sesión asignada.
-/// Nunca colisiona con un id real de `SessionManager`, que empieza en 0.
-pub const PENDING_SESSION: usize = usize::MAX;
+/// Centinela para `active_session()` cuando no hay sesión real que mostrar.
+pub const NO_ACTIVE_SESSION: usize = usize::MAX;
 /// Tiempo de vida de la caché del color de acento del sistema en milisegundos.
 pub const ACCENT_TTL_MS: u64 = 2_000;
 /// Tiempo de vida de la caché de la rama git por directorio en milisegundos.
@@ -84,6 +163,7 @@ pub const SIDEBAR_DEFAULT_WIDTH: f32 = 236.0;
 pub const SIDEBAR_MIN_WIDTH: f32 = 170.0;
 /// Ancho máximo: evita que el sidebar se coma toda la ventana.
 pub const SIDEBAR_MAX_WIDTH: f32 = 520.0;
+
 /// Definición de un espacio de trabajo en Herdr.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HerdrSpace {
@@ -150,23 +230,22 @@ impl HerdrSpace {
         agents: &HashMap<usize, (AgentState, bool)>,
     ) -> Option<usize> {
         let candidate_tabs = self.tabs.iter().enumerate().filter(|(_, tab)| {
-            tab.session_id != PENDING_SESSION && tab.viewer_session_id().is_none()
+            tab.session_id().is_some() && tab.viewer_session_id().is_none()
         });
 
         // 1. Primera pestaña con Blocked
         for (idx, tab) in candidate_tabs.clone() {
-            if let Some((AgentState::Blocked, _)) = agents.get(&tab.session_id) {
+            if let Some((AgentState::Blocked, _)) = agents.get(&tab.session_id().unwrap_or(NO_ACTIVE_SESSION)) {
                 return Some(idx);
             }
         }
 
         // 2. Si no hay, primera pestaña con Idle sin ver
         for (idx, tab) in candidate_tabs {
-            if let Some((AgentState::Idle, false)) = agents.get(&tab.session_id) {
+            if let Some((AgentState::Idle, false)) = agents.get(&tab.session_id().unwrap_or(NO_ACTIVE_SESSION)) {
                 return Some(idx);
             }
         }
-
         None
     }
 
@@ -178,8 +257,8 @@ impl HerdrSpace {
         let states = self
             .tabs
             .iter()
-            .filter(|t| t.session_id != PENDING_SESSION && t.viewer_session_id().is_none())
-            .filter_map(|t| agents.get(&t.session_id));
+            .filter(|t| t.session_id().is_some() && t.viewer_session_id().is_none())
+            .filter_map(|t| agents.get(&t.session_id().unwrap_or(NO_ACTIVE_SESSION)));
         aggregate_agent_state(states)
     }
 }
@@ -202,24 +281,227 @@ pub struct PendingWatch {
     pub presence_dir: PathBuf,
 }
 
-/// La sesión que el núcleo está creando ahora mismo, si la hay.
-///
-/// Distingue el tipo de petición en vuelo para que cada camino sepa si el host
-/// está reintentando la suya o si debe esperar a que la otra resuelva.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum InFlight {
-    /// Shell por defecto pedido por una pestaña pendiente.
-    Shell(usize),
-    /// Sesión del visor de un subagente.
-    Viewer(usize),
+/// Pedido al host para crear una sesión.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum HostRequest {
+    /// Shell nuevo para una pestaña.
+    Shell {
+        tab_id: usize,
+        cwd: Option<PathBuf>,
+        /// Panel acuñado al despachar el pedido, para enlazarlo al crear la sesión.
+        panel: Option<String>,
+    },
+    /// Sesión de visor de un subagente.
+    Viewer {
+        tab_id: usize,
+        watch: PendingWatch,
+        /// Título que recibirá la pestaña cuando el visor enlace.
+        title: TabTitle,
+    },
 }
 
-impl InFlight {
-    /// Pestaña a la que pertenece esta sesión en vuelo.
-    pub(crate) fn tab_id(self) -> usize {
+impl HostRequest {
+    /// Pestaña a la que pertenece este pedido.
+    pub(crate) fn tab_id(&self) -> usize {
         match self {
-            InFlight::Shell(id) | InFlight::Viewer(id) => id,
+            HostRequest::Shell { tab_id, .. } | HostRequest::Viewer { tab_id, .. } => *tab_id,
         }
+    }
+}
+
+/// Cola única de pedidos al host y de sesiones en vuelo.
+///
+/// Toda la política ("visor antes que shell", reintento y descarte de pestañas
+/// muertas) vive acá.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct HostQueue {
+    queued: VecDeque<HostRequest>,
+    in_flight: Option<HostRequest>,
+    close: Option<usize>,
+}
+
+impl HostQueue {
+    /// Encola un shell para una pestaña.
+    pub(crate) fn enqueue_shell(&mut self, tab_id: usize, cwd: Option<PathBuf>) {
+        self.queued.push_back(HostRequest::Shell {
+            tab_id,
+            cwd,
+            panel: None,
+        });
+    }
+
+    /// Encola un visor y reemplaza cualquier visor pendiente previo.
+    pub(crate) fn enqueue_viewer(&mut self, tab_id: usize, watch: PendingWatch, title: TabTitle) {
+        self.queued
+            .retain(|r| !matches!(r, HostRequest::Viewer { .. }));
+        self.queued.push_back(HostRequest::Viewer {
+            tab_id,
+            watch,
+            title,
+        });
+    }
+
+    /// Toma el siguiente shell por defecto (cwd None) para `take_new_session_request`.
+    ///
+    /// - in_flight Shell: reintento, devuelve el pedido en vuelo.
+    /// - in_flight Viewer: el shell espera.
+    /// - None: toma el primer shell por defecto cuya pestaña exista.
+    pub(crate) fn take_next_shell(
+        &mut self,
+        tab_exists: &impl Fn(usize) -> bool,
+    ) -> Option<&HostRequest> {
+        match &self.in_flight {
+            Some(HostRequest::Shell { .. }) => self.in_flight.as_ref(),
+            Some(HostRequest::Viewer { .. }) => None,
+            None => {
+                while let Some(pos) = self
+                    .queued
+                    .iter()
+                    .position(|r| matches!(r, HostRequest::Shell { cwd: None, .. }))
+                {
+                    let mut req = self.queued.remove(pos).expect("posición válida");
+                    let HostRequest::Shell {
+                        tab_id,
+                        ref mut panel,
+                        ..
+                    } = req
+                    else {
+                        unreachable!("posición de shell por defecto");
+                    };
+                    if tab_exists(tab_id) {
+                        *panel = Some(panel_id(tab_id));
+                        self.in_flight = Some(req);
+                        return self.in_flight.as_ref();
+                    }
+                    // pestaña muerta: descartar y seguir
+                }
+                None
+            }
+        }
+    }
+
+    /// Toma el siguiente pedido de spawn (visor o shell con cwd).
+    ///
+    /// - in_flight Shell: espera.
+    /// - in_flight Viewer: reintenta si la pestaña existe; si no, descarta.
+    /// - None: visor pendiente primero, luego shell con cwd.
+    pub(crate) fn take_next_spawn(
+        &mut self,
+        tab_exists: &impl Fn(usize) -> bool,
+    ) -> Option<HostRequest> {
+        match &self.in_flight {
+            Some(HostRequest::Shell { .. }) => None,
+            Some(HostRequest::Viewer { tab_id, .. }) => {
+                let tab_id = *tab_id;
+                if !tab_exists(tab_id) {
+                    // Sin pestaña no hay a dónde enlazar: se descarta el visor entero.
+                    self.in_flight = None;
+                    self.queued
+                        .retain(|r| !matches!(r, HostRequest::Viewer { .. }));
+                    return None;
+                }
+                self.in_flight.clone()
+            }
+            None => {
+                // Visor pendiente primero.
+                if let Some(pos) = self
+                    .queued
+                    .iter()
+                    .position(|r| matches!(r, HostRequest::Viewer { .. }))
+                {
+                    let req = self.queued.remove(pos).expect("posición válida");
+                    let tab_id = req.tab_id();
+                    if !tab_exists(tab_id) {
+                        // pestaña muerta: descartar y seguir buscando.
+                        return self.take_next_spawn(tab_exists);
+                    }
+                    self.in_flight = Some(req.clone());
+                    return Some(req);
+                }
+                // Shell con cwd.
+                while let Some(pos) = self
+                    .queued
+                    .iter()
+                    .position(|r| matches!(r, HostRequest::Shell { cwd: Some(_), .. }))
+                {
+                    let mut req = self.queued.remove(pos).expect("posición válida");
+                    let HostRequest::Shell {
+                        tab_id,
+                        ref mut panel,
+                        ..
+                    } = req
+                    else {
+                        unreachable!("posición de shell con cwd");
+                    };
+                    if tab_exists(tab_id) {
+                        *panel = Some(panel_id(tab_id));
+                        self.in_flight = Some(req.clone());
+                        return Some(req);
+                    }
+                    // pestaña muerta: descartar y seguir
+                }
+                None
+            }
+        }
+    }
+
+    /// Toma la sesión en vuelo para consumirla en `on_session_created`.
+    pub(crate) fn take_in_flight(&mut self) -> Option<HostRequest> {
+        self.in_flight.take()
+    }
+
+    /// Olvida pedidos de una pestaña que ya no existe.
+    pub(crate) fn forget(&mut self, tab_id: usize) {
+        self.queued.retain(|r| r.tab_id() != tab_id);
+        if self.in_flight.as_ref().is_some_and(|r| r.tab_id() == tab_id) {
+            self.in_flight = None;
+        }
+    }
+
+    /// Pide cerrar una sesión.
+    pub(crate) fn request_close(&mut self, session: usize) {
+        self.close = Some(session);
+    }
+
+    /// Toma el pedido de cierre pendiente.
+    pub(crate) fn take_close(&mut self) -> Option<usize> {
+        self.close.take()
+    }
+
+    /// Panel del shell en vuelo, si lo hay.
+    pub(crate) fn pending_panel(&self) -> Option<&str> {
+        match &self.in_flight {
+            Some(HostRequest::Shell { panel, .. }) => panel.as_deref(),
+            _ => None,
+        }
+    }
+
+    /// `true` si hay un visor en vuelo.
+    pub(crate) fn viewer_in_flight(&self) -> bool {
+        matches!(self.in_flight, Some(HostRequest::Viewer { .. }))
+    }
+
+    /// Conserva shells con cwd encolados, descarta in_flight y visor, y
+    /// reemplaza los shells por defecto por la lista dada.
+    pub(crate) fn reset_for_config(&mut self, default_shell_tabs: Vec<usize>) {
+        self.in_flight = None;
+        self.queued
+            .retain(|r| matches!(r, HostRequest::Shell { cwd: Some(_), .. }));
+        for tab_id in default_shell_tabs {
+            self.enqueue_shell(tab_id, None);
+        }
+    }
+
+    /// Acceso de solo lectura al pedido en vuelo (para pruebas).
+    #[cfg(test)]
+    pub(crate) fn in_flight(&self) -> Option<&HostRequest> {
+        self.in_flight.as_ref()
+    }
+
+    /// Acceso de solo lectura a la cola (para pruebas).
+    #[cfg(test)]
+    pub(crate) fn queued(&self) -> &VecDeque<HostRequest> {
+        &self.queued
     }
 }
 
@@ -425,38 +707,11 @@ pub struct HerdrState {
     /// opacidad solo añade un tinte opcional encima (diseño de herdr).
     pub opacity: f32,
     pub accent_mode: String,
-    /// Ids de pestañas que pidieron un shell por defecto, en orden de petición.
-    ///
-    /// Es una cola y no un booleano: el núcleo crea una sesión por render, así
-    /// que dos `Ctrl+Shift+T` en el mismo frame no pueden perder la segunda.
-    pub(crate) pending_shell_tabs: VecDeque<usize>,
-    /// Pestañas nuevas que nacieron con carpeta heredada: `(tab_id, cwd)`.
-    ///
-    /// Viajan por `take_spawn_session_request` (shell con `cwd`), no por la
-    /// petición booleana, porque el núcleo solo acepta el cwd dentro del `PtyConfig`.
-    pub(crate) pending_cwd_shell_tabs: VecDeque<(usize, PathBuf)>,
-    pub close_session_requested: Option<usize>,
-    /// Visor pedido por un clic y todavía no consumido por el núcleo.
-    pub(crate) pending_watch: Option<PendingWatch>,
-    /// Pestaña que el clic del visor retargeteó, pendiente de que el núcleo cree
-    /// su sesión. Se conserva hasta que `on_session_created` la consume.
-    pub(crate) pending_viewer_tab: Option<usize>,
-    /// Sesión que el núcleo está creando ahora mismo, si la hay.
-    ///
-    /// Es una ranura única y no una cola: el núcleo crea una sesión por render y
-    /// solo hay un id en vuelo. Si el spawn falla, la ranura conserva el id para
-    /// que el host lo reintente en vez de emparejarlo con una sesión posterior.
-    pub(crate) in_flight: Option<InFlight>,
+    /// Cola única de pedidos al host.
+    pub(crate) host: HostQueue,
     /// Ids de sesiones que el núcleo ya cerró. Nunca se reutilizan, así que el
     /// visor no debe devolver una pestaña a una de ellas.
     pub(crate) closed_sessions: HashSet<usize>,
-    /// Segunda preocupación del visor: el título que debe recibir la pestaña de
-    /// la próxima sesión que cree el núcleo.
-    ///
-    /// `take_spawn_session_request` lo deja aquí al consumir `pending_watch`
-    /// (la pestaña aún no existe cuando el núcleo pide la sesión) y
-    /// `on_session_created` lo aplica y lo agota.
-    pub(crate) pending_viewer_title: Option<String>,
     /// Ancho actual de la barra lateral, ajustable arrastrando el asidero.
     pub sidebar_width: f32,
     /// Posición X donde empezó el arrastre de ancho, si lo hay.
@@ -481,8 +736,6 @@ pub struct HerdrState {
     pub(crate) agents: HashMap<usize, (AgentState, bool)>,
     /// Libro de informes de panel: la superficie de herdr que PORT intercepta.
     pub(crate) panel_reports: PanelReports,
-    /// Panel acuñado para el lanzamiento en vuelo, a la espera de su sesión.
-    pub(crate) pending_panel: Option<String>,
     /// Dónde se publica la superficie de intercepción.
     pub(crate) panel_env: PanelEnv,
     /// Arrastre de reordenamiento en curso. Mientras está presente, la sidebar
@@ -506,11 +759,9 @@ pub(crate) fn default_space() -> HerdrSpace {
         custom_color: None,
         tabs: vec![HerdrTab {
             id: 1,
-            title: "terminal".to_string(),
-            session_id: 0,
+            title: TabTitle::Auto("terminal".to_string()),
             app: None,
-            title_locked: false,
-            watching: None,
+            occupant: TabOccupant::Own(TabTerminal::Live(0)),
         }],
         active_tab_index: 0,
     }
@@ -529,18 +780,6 @@ impl HerdrState {
 
     /// Retargetea la pestaña activa del espacio activo al visor de un subagente
     /// y deja pendiente su petición.
-    ///
-    /// Es el único camino del clic. No crea nada: guarda en la pestaña activa su
-    /// terminal original (sesión, título y bloqueo) y marca en ella el visor. Al
-    /// ocupar el área principal se siente como cambiar a un espacio limpio, pero
-    /// sigue siendo la misma pestaña y el mismo espacio, así que al salir vuelve
-    /// exactamente el terminal que el usuario tenía. Tampoco pide un shell: la
-    /// sesión la crea el núcleo con `take_spawn_session_request` (el visor).
-    ///
-    /// Un segundo clic sobre una pestaña que YA muestra un visor conserva el
-    /// [`WatchedTab`] existente (el terminal original) y pide cerrar la sesión
-    /// del visor anterior; sin esto, el camino de vuelta quedaría apuntando al
-    /// primer visor huérfano.
     pub(crate) fn open_watch_tab(
         &mut self,
         presence_dir: &Path,
@@ -549,11 +788,8 @@ impl HerdrState {
         agent_label: &str,
     ) {
         let space_idx = self.active_space_index;
-        // Mientras un visor está en vuelo, cualquier clic se ignora (misma
-        // pestaña u otra): pisaría la petición que el núcleo está por crear.
-        // Una vez el visor está arriba, `in_flight` es `None` y el camino de la
-        // ronda 4 vuelve a honrar los clics.
-        if matches!(self.in_flight, Some(InFlight::Viewer(_))) {
+        // Mientras un visor está en vuelo, cualquier clic se ignora.
+        if self.host.viewer_in_flight() {
             return;
         }
         let mut viewer_tab = None;
@@ -566,32 +802,37 @@ impl HerdrState {
                     // Ya muestra un visor: se conserva el original guardado y se
                     // pide cerrar el visor anterior.
                     previous_viewer = Some(viewer_id);
+                    // El ocupante sigue siendo el visor actual con su `previous`
+                    // original intacto: no se toca.
                 } else {
-                    tab.watching = Some(WatchedTab {
-                        session_id: (tab.session_id != PENDING_SESSION).then_some(tab.session_id),
-                        title: tab.title.clone(),
-                        title_locked: tab.title_locked,
-                    });
+                    tab.occupant = TabOccupant::Viewer {
+                        session: TabTerminal::Pending,
+                        previous: OwnSnapshot {
+                            terminal: tab.own_terminal(),
+                            title: tab.title.clone(),
+                        },
+                    };
                 }
             }
         }
         if let Some(viewer_id) = previous_viewer {
-            self.close_session_requested = Some(viewer_id);
+            self.host.request_close(viewer_id);
         }
-        self.pending_viewer_tab = viewer_tab;
-        self.pending_watch = Some(PendingWatch {
-            session_hash: session_hash.to_string(),
-            incarnation: incarnation.to_string(),
-            agent_label: agent_label.to_string(),
-            presence_dir: presence_dir.to_path_buf(),
-        });
+        if let Some(tab_id) = viewer_tab {
+            self.host.enqueue_viewer(
+                tab_id,
+                PendingWatch {
+                    session_hash: session_hash.to_string(),
+                    incarnation: incarnation.to_string(),
+                    agent_label: agent_label.to_string(),
+                    presence_dir: presence_dir.to_path_buf(),
+                },
+                TabTitle::Locked(agent_label.to_string()),
+            );
+        }
     }
 
     /// Encuentra una pestaña por su `id` en cualquier espacio.
-    ///
-    /// El id es la única identidad estable: `active_space_index` y
-    /// `active_tab_index` se mueven al cerrar espacios o pestañas, así que
-    /// enlazar por índice puede apuntar a otra pestaña.
     pub(crate) fn tab_by_id_mut(&mut self, tab_id: usize) -> Option<&mut HerdrTab> {
         self.spaces
             .iter_mut()
@@ -600,58 +841,39 @@ impl HerdrState {
     }
 
     /// Olvida todo rastro de una pestaña que se está cerrando.
-    ///
-    /// Las colas de peticiones pueden seguir nombrando un id que ya no existe
-    /// cuando la pestaña se cierra antes de que el núcleo consuma su petición.
-    /// Sin limpiarlo, el siguiente `on_session_created` emparejaría esa sesión
-    /// con una pestaña viva y le pisaría el terminal.
     pub(crate) fn forget_tab(&mut self, tab_id: usize) {
-        self.pending_shell_tabs.retain(|id| *id != tab_id);
-        self.pending_cwd_shell_tabs.retain(|(id, _)| *id != tab_id);
-        if self.in_flight.is_some_and(|f| f.tab_id() == tab_id) {
-            self.in_flight = None;
-        }
-        if self.pending_viewer_tab == Some(tab_id) {
-            self.pending_viewer_tab = None;
-        }
+        self.host.forget(tab_id);
     }
 
     /// Restaura la pestaña que ocupaba un visor a su terminal original.
-    ///
-    /// Devuelve `true` si la pestaña todavía apuntaba a un visor. Recupera la
-    /// sesión guardada cuando sigue viva; si no, deja la pestaña pendiente y le
-    /// encola un shell fresco. Siempre devuelve el título y el bloqueo
-    /// originales y limpia `watching`.
     pub(crate) fn restore_watched_tab(&mut self, tab_id: usize) -> bool {
-        let previo = self
-            .tab_by_id_mut(tab_id)
-            .and_then(|tab| tab.watching.take());
-        let Some(previo) = previo else {
+        let Some(tab) = self.tab_by_id_mut(tab_id) else {
             return false;
         };
-        let restored = previo
-            .session_id
+        let previous = match &tab.occupant {
+            TabOccupant::Viewer { previous, .. } => previous.clone(),
+            TabOccupant::Own(_) => return false,
+        };
+        let restored = previous
+            .terminal
+            .session_id()
             .filter(|id| !self.closed_sessions.contains(id));
-        let needs_shell = restored.is_none();
+        let terminal = match restored {
+            Some(id) => TabTerminal::Live(id),
+            None => TabTerminal::Pending,
+        };
+        let needs_shell = matches!(terminal, TabTerminal::Pending);
         if let Some(tab) = self.tab_by_id_mut(tab_id) {
-            tab.session_id = restored.unwrap_or(PENDING_SESSION);
-            tab.title = previo.title;
-            tab.title_locked = previo.title_locked;
+            tab.occupant = TabOccupant::Own(terminal);
+            tab.title = previous.title;
         }
         if needs_shell {
-            self.pending_shell_tabs.push_back(tab_id);
+            self.host.enqueue_shell(tab_id, None);
         }
         true
     }
 
     /// Cierra la pestaña `(space_index, tab_index)` con la semántica del visor.
-    ///
-    /// Es el único camino de cierre (botón `+`/`Ctrl+W` y la `×` del topbar).
-    /// Una pestaña que muestra el visor no se borra: se pide cerrar la sesión
-    /// del visor y la pestaña se restaura EN EL ACTO, porque el host no avisa
-    /// con `on_session_closed` cuando cierra por petición. Una pestaña normal se
-    /// quita, se olvida su id y se pide cerrar su sesión solo si es real (nunca
-    /// `PENDING_SESSION`).
     pub(crate) fn close_tab_at(&mut self, space_index: usize, tab_index: usize) -> bool {
         let viewer_target = self
             .spaces
@@ -659,7 +881,7 @@ impl HerdrState {
             .and_then(|space| space.tabs.get(tab_index))
             .map(|tab| (tab.id, tab.viewer_session_id()));
         if let Some((tab_id, Some(viewer_id))) = viewer_target {
-            self.close_session_requested = Some(viewer_id);
+            self.host.request_close(viewer_id);
             self.restore_watched_tab(tab_id);
             return true;
         }
@@ -670,8 +892,8 @@ impl HerdrState {
         if let Some(space) = self.spaces.get_mut(space_index) {
             if space.tabs.len() > 1 && tab_index < space.tabs.len() {
                 let removed = space.tabs.remove(tab_index);
-                if removed.session_id != PENDING_SESSION {
-                    removed_session = Some(removed.session_id);
+                if let Some(session_id) = removed.session_id() {
+                    removed_session = Some(session_id);
                 }
                 removed_id = Some(removed.id);
                 space.clamp_active_tab();
@@ -682,57 +904,38 @@ impl HerdrState {
             self.forget_tab(tab_id);
         }
         if let Some(session_id) = removed_session {
-            self.close_session_requested = Some(session_id);
+            self.host.request_close(session_id);
         }
         closed
     }
 
-    /// Crea una pestaña pendiente en el espacio activo y registra su id para
-    /// que el núcleo le asigne la próxima sesión que cree.
-    ///
-    /// Es la acción del `+` del topbar y de `Ctrl+Shift+T`: la pestaña nace con
-    /// `PENDING_SESSION`, nunca con la sesión de otra pestaña.
+    /// Crea una pestaña pendiente en el espacio activo y registra su id.
     pub(crate) fn create_pending_tab_in_active_space(&mut self) -> Option<usize> {
         let tab_id = self.next_tab_id;
         self.next_tab_id += 1;
-        // La carpeta se hereda de la pestaña activa ANTES de añadir la nueva
-        // (que pasa a ser la activa). Si la activa muestra el visor, se usa la
-        // sesión original guardada, no la del visor. Sin cwd conocido, shell
-        // por defecto como antes.
         let inherited_cwd = self
             .spaces
             .get(self.active_space_index)
             .and_then(|space| space.tabs.get(space.active_tab_index))
             .and_then(|tab| {
-                let real = tab
-                    .watching
-                    .as_ref()
-                    .and_then(|watched| watched.session_id)
-                    .or((tab.session_id != PENDING_SESSION).then_some(tab.session_id))?;
+                let real = tab.own_terminal().session_id()?;
                 self.session_cwds.get(&real).cloned()
             });
         let space = self.spaces.get_mut(self.active_space_index)?;
         let title = format!("term {}", space.tabs.len() + 1);
         space.tabs.push(HerdrTab {
             id: tab_id,
-            title,
-            session_id: PENDING_SESSION,
+            title: TabTitle::Auto(title),
             app: None,
-            title_locked: false,
-            watching: None,
+            occupant: TabOccupant::Own(TabTerminal::Pending),
         });
         space.active_tab_index = space.tabs.len() - 1;
-        match inherited_cwd {
-            Some(cwd) => self.pending_cwd_shell_tabs.push_back((tab_id, cwd)),
-            None => self.pending_shell_tabs.push_back(tab_id),
-        }
+        self.host.enqueue_shell(tab_id, inherited_cwd);
         Some(tab_id)
     }
 
-    /// Selecciona el espacio indicado. Si el espacio tiene atención (alguna pestaña
-    /// con `Blocked` o con `Idle` sin ver), selecciona además la primera pestaña que
-    /// la requiere (primero `Blocked`, luego `Idle` sin ver). Si no hay atención,
-    /// conserva la pestaña activa actual del espacio.
+    /// Selecciona el espacio indicado. Si el espacio tiene atención, selecciona
+    /// además la primera pestaña que la requiere.
     pub(crate) fn select_space_with_attention(&mut self, space_index: usize) {
         let attention_tab_idx = self
             .spaces
@@ -749,9 +952,6 @@ impl HerdrState {
 
 impl HerdrState {
     /// Acuña un id nuevo de espacio.
-    ///
-    /// Los ids no se reutilizan: un espacio cerrado no vuelve a existir, ni
-    /// siquiera mientras su tarjeta termina de salir de la lista.
     pub(crate) fn allocate_space_id(&mut self) -> usize {
         let id = self.next_space_id;
         self.next_space_id += 1;
@@ -769,11 +969,6 @@ impl HerdrState {
     }
 
     /// Orden que se está viendo: el pendiente de aplicar si lo hay.
-    ///
-    /// Al soltar un arrastre el orden nuevo se ve en el acto (los resortes ya lo
-    /// dibujan) pero la lista se mueve recién cuando el movimiento asienta. Todo
-    /// lo que razona sobre ranuras —el gesto y el motor de movimiento— trabaja
-    /// con este orden, no con el de la lista.
     fn effective_order(&self) -> Vec<usize> {
         self.pending_order
             .clone()
@@ -781,10 +976,6 @@ impl HerdrState {
     }
 
     /// Inicia el posible arrastre de la tarjeta `id` en la coordenada Y dada.
-    ///
-    /// Todavía no selecciona ni mueve nada: si el puntero no supera el umbral,
-    /// `end_space_drag` lo tratará como un clic normal. El espacio se resuelve
-    /// por id, así que un índice viejo no puede agarrar otra tarjeta.
     pub(crate) fn begin_space_drag(&mut self, id: usize, y: f32) {
         let Some(grab_slot) = self.effective_order().iter().position(|other| *other == id) else {
             return;
@@ -800,27 +991,15 @@ impl HerdrState {
     }
 
     /// Avanza el arrastre a la coordenada Y indicada y calcula la ranura destino.
-    ///
-    /// Devuelve `true` si hay que repintar: mientras la tarjeta se arrastra,
-    /// cada evento del puntero cambia su posición aunque la ranura destino sea la
-    /// misma.
-    ///
-    /// La ranura se calcula desde el puntero y el punto de agarre, sin acumular
-    /// nada entre llamadas: repetir la misma posición da la misma ranura y un
-    /// evento perdido no descoloca el gesto.
     pub(crate) fn move_space_drag(&mut self, y: f32) -> bool {
         let Some(mut drag) = self.space_drag else {
             return false;
         };
-        // La ranura de reposo se recalcula por id: si la lista cambió por debajo
-        // (se cerró un espacio anterior), el ancla se corre con la tarjeta para
-        // que el desplazamiento siga midiendo lo mismo.
         let Some(slot) = self
             .effective_order()
             .iter()
             .position(|other| *other == drag.id)
         else {
-            // El espacio desapareció: el gesto ya no tiene dueño.
             self.space_drag = None;
             return true;
         };
@@ -841,12 +1020,6 @@ impl HerdrState {
 
     /// Termina el arrastre: un clic selecciona, un arrastre deja el orden nuevo
     /// pendiente y selecciona la tarjeta soltada.
-    ///
-    /// La lista no se toca acá. El orden nuevo se ve en el acto porque los
-    /// resortes lo dibujan, y se aplica cuando el movimiento asienta (ver
-    /// `step_space_motion`): mover la lista a mitad del gesto es lo que hacía que
-    /// el espacio activo y los resortes cambiaran de dueño mientras se
-    /// arrastraba.
     pub(crate) fn end_space_drag(&mut self) {
         let Some(drag) = self.space_drag.take() else {
             return;
@@ -869,11 +1042,6 @@ impl HerdrState {
     }
 
     /// Aplica el orden pendiente y realinea los resortes con la lista nueva.
-    ///
-    /// Solo se llama cuando el movimiento ya asentó: en ese momento cada tarjeta
-    /// está visualmente en su ranura nueva, así que descartar los resortes es
-    /// exacto y no hay salto. El espacio activo se resuelve por id, de modo que
-    /// reordenar no cambia cuál está en pantalla.
     fn apply_pending_order(&mut self) {
         let Some(order) = self.pending_order.take() else {
             return;
@@ -903,10 +1071,6 @@ impl HerdrState {
     }
 
     /// Lo que el motor de movimiento necesita saber de la lista actual.
-    ///
-    /// Las ranuras se miden contra el orden efectivo (el pendiente si lo hay):
-    /// así el desplazamiento de cada tarjeta incluye tanto el reordenamiento ya
-    /// acordado como el arrastre en curso.
     fn card_inputs(&self) -> Vec<CardInput> {
         let effective = self.effective_order();
         let slot_of = |id: usize, order: &[usize]| order.iter().position(|other| *other == id);
@@ -925,9 +1089,6 @@ impl HerdrState {
                 let start = slot_of(space.id, &effective).unwrap_or(index);
                 let end = slot_of(space.id, &settled_order).unwrap_or(index);
                 let drag_offset = drag.filter(|drag| drag.id == space.id).map(|drag| {
-                    // El puntero se suma a la ranura que la tarjeta ya ocupaba:
-                    // si venía de un orden pendiente, arrancar de cero la
-                    // teletransportaría a su índice de lista.
                     (start as f32 - index as f32) * CARD_PITCH + (drag.pointer_y - drag.grab_y)
                 });
                 CardInput {
@@ -941,13 +1102,11 @@ impl HerdrState {
     }
 
     /// Avanza un cuadro de la barra lateral y responde si queda algo en
-    /// movimiento (es lo que mantiene los cuadros fluyendo).
+    /// movimiento.
     pub(crate) fn step_space_motion(&mut self, now_ms: u64) -> bool {
         let lifting = self.space_drag.is_some_and(|drag| drag.moved);
         let inputs = self.card_inputs();
         let mut frame = self.space_motion.sample(now_ms, &inputs, lifting, false);
-        // Con los resortes quietos, el orden acordado ya no tiene nada que
-        // dibujar: se aplica a la lista y los resortes se realinean.
         if !frame.animating && self.space_drag.is_none() && self.pending_order.is_some() {
             self.apply_pending_order();
             let inputs = self.card_inputs();
@@ -958,21 +1117,13 @@ impl HerdrState {
     }
 
     /// `true` mientras haya movimiento que dibujar o un orden por aplicar.
-    ///
-    /// El orden pendiente cuenta aunque los resortes ya estén quietos: hay que
-    /// pedir un cuadro para que `step_space_motion` lo aplique a la lista.
     pub(crate) fn space_motion_active(&self) -> bool {
         self.card_frame.animating || self.pending_order.is_some()
     }
 
     /// Entorno que se anuncia al panel que está por lanzarse.
-    ///
-    /// Vacío cuando el plugin no escucha en ningún socket: la superficie se
-    /// publica sólo si existe, para no anunciar a la aplicación un socket que
-    /// nadie atiende.
     pub(crate) fn pending_panel_env(&self) -> Vec<(String, String)> {
-        let (Some(socket), Some(pane)) =
-            (self.panel_env.socket.as_ref(), self.pending_panel.as_ref())
+        let (Some(socket), Some(pane)) = (self.panel_env.socket.as_ref(), self.host.pending_panel())
         else {
             return Vec::new();
         };
@@ -986,14 +1137,11 @@ impl HerdrState {
                 "HERDR_BIN_PATH".to_string(),
                 self.panel_env.bin.to_string_lossy().into_owned(),
             ),
-            ("HERDR_PANE_ID".to_string(), pane.clone()),
+            ("HERDR_PANE_ID".to_string(), pane.to_string()),
         ]
     }
 
     /// Aplica un informe de panel ya validado.
-    ///
-    /// Un panel desconocido es un error del contrato, no un detalle: quien
-    /// escribe se identifica con un panel que el plugin anunció al lanzarlo.
     pub(crate) fn apply_panel_report(
         &mut self,
         request: &ReportRequest,
@@ -1030,21 +1178,12 @@ impl HerdrState {
 impl Default for HerdrState {
     fn default() -> Self {
         Self {
-            // Inicialmente 1 espacio limpio: la terminal abre pura a pantalla completa
             active_space_index: 0,
             spaces: vec![default_space()],
-            // Sin fondo propio: la sidebar y el topbar comparten el fondo de
-            // la ventana y su transparencia, como la terminal.
             opacity: 0.0,
             accent_mode: "auto".to_string(),
-            pending_shell_tabs: VecDeque::new(),
-            pending_cwd_shell_tabs: VecDeque::new(),
-            close_session_requested: None,
-            pending_watch: None,
-            pending_viewer_tab: None,
-            in_flight: None,
+            host: HostQueue::default(),
             closed_sessions: HashSet::new(),
-            pending_viewer_title: None,
             sidebar_width: SIDEBAR_DEFAULT_WIDTH,
             resize_anchor_x: None,
             resize_start_width: SIDEBAR_DEFAULT_WIDTH,
@@ -1062,7 +1201,6 @@ impl Default for HerdrState {
             space_motion: CardMotion::default(),
             card_frame: SpaceFrame::default(),
             panel_reports: PanelReports::default(),
-            pending_panel: None,
             panel_env: PanelEnv::default(),
         }
     }
@@ -1115,9 +1253,6 @@ mod tests {
     }
 
     /// Un estado reportado llega al mapa de agentes con la marca correcta.
-    ///
-    /// `Working` no le pide nada al usuario; `Blocked` e `Idle` sí, y sin ver
-    /// para que la barra los destaque.
     #[test]
     fn el_estado_reportado_llega_con_su_marca_de_visto() {
         let mut state = HerdrState::default();

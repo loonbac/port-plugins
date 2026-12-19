@@ -480,7 +480,7 @@ fn a_new_tab_never_inherits_the_app_of_another_session() {
         s.spaces[0].tabs[1].app, None,
         "una pestaña nueva no debe mostrar la app de otra sesión"
     );
-    assert_eq!(s.spaces[0].tabs[1].session_id, 1);
+    assert_eq!(s.spaces[0].tabs[1].session_id(), Some(1));
 }
 
 #[test]
@@ -809,19 +809,17 @@ fn hacer_clic_en_un_subagente_ocupa_la_pestana_activa_sin_crear_nada() {
         assert_eq!(tab.id, id_antes, "la pestaña conserva su identidad");
         // Aún no existe la sesión del visor: la pestaña sigue mostrando el
         // terminal original, pero ya guarda lo necesario para volver a él.
-        assert_eq!(tab.session_id, 0, "el terminal original sigue a la vista");
-        let previo = tab.watching.as_ref().expect("la pestaña apunta al visor");
-        assert_eq!(previo.session_id, Some(0), "se guardó la sesión original");
-        assert_eq!(previo.title, titulo_antes, "se guardó el título original");
-        assert!(!previo.title_locked, "se guardó el bloqueo original");
-        assert_eq!(
-            s.pending_watch
-                .as_ref()
-                .expect("la petición del visor")
-                .agent_label,
-            expected_label,
-            "la petición lleva la etiqueta del subagente"
-        );
+        assert_eq!(tab.session_id(), Some(0), "el terminal original sigue a la vista");
+        let TabOccupant::Viewer { previous, session: TabTerminal::Pending } = &tab.occupant else {
+            panic!("la pestaña apunta al visor");
+        };
+        assert_eq!(previous.terminal.session_id(), Some(0), "se guardó la sesión original");
+        assert_eq!(previous.title, titulo_antes, "se guardó el título original");
+        assert!(!previous.title.is_locked(), "se guardó el bloqueo original");
+        let Some(crate::state::HostRequest::Viewer { watch, .. }) = s.host.queued().iter().find(|r| matches!(r, crate::state::HostRequest::Viewer { .. })) else {
+            panic!("la petición del visor");
+        };
+        assert_eq!(watch.agent_label, expected_label, "la petición lleva la etiqueta del subagente");
         // El resto del espacio conserva su terminal de siempre.
         assert_eq!(space.name, "space-1");
     }
@@ -876,20 +874,19 @@ fn crear_la_sesion_del_visor_enlaza_la_pestana_activa_y_bloquea_su_titulo() {
         assert_eq!(space.tabs.len(), 1, "no aparece ninguna pestaña nueva");
         let tab = &space.tabs[0];
         assert_eq!(
-            tab.session_id, 7,
+            tab.session_id(), Some(7),
             "la pestaña activa pasa a mostrar el visor"
         );
-        assert_eq!(tab.title, expected_label, "el título ES el subagente");
-        assert!(tab.title_locked, "la pestaña del visor no se renombra");
+        assert_eq!(tab.title.text(), expected_label, "el título ES el subagente");
+        assert!(tab.title.is_locked(), "la pestaña del visor no se renombra");
+        let TabOccupant::Viewer { previous, .. } = &tab.occupant else { panic!("sigue apuntando al original"); };
         assert_eq!(
-            tab.watching
-                .as_ref()
-                .expect("sigue apuntando al original")
-                .session_id,
+            previous.terminal.session_id(),
             Some(0),
             "el terminal original sigue guardado para volver a él"
         );
-        assert!(s.pending_viewer_title.is_none(), "la etiqueta se agota");
+        assert!(!s.host.queued().iter().any(|r| matches!(r, crate::state::HostRequest::Viewer { .. })), "la petición del visor se agota");
+        assert!(s.host.in_flight().is_none(), "no queda visor en vuelo");
     }
     // El área principal dibuja solo el visor desde que su sesión existe.
     assert_eq!(
@@ -904,7 +901,7 @@ fn cerrar_la_sesion_del_visor_restaura_el_terminal_original() {
     let presence = seed_watch_agent("restaura");
     let plugin = HerdrPlugin::with_presence_dir(&presence);
     // Título original no trivial: la restauración tiene que devolverlo tal cual.
-    plugin.state.write().unwrap().spaces[0].tabs[0].title = "mi terminal".to_string();
+    plugin.state.write().unwrap().spaces[0].tabs[0].title = TabTitle::Auto("mi terminal".to_string());
 
     let entry = plugin
         .visible_agents(1)
@@ -926,11 +923,11 @@ fn cerrar_la_sesion_del_visor_restaura_el_terminal_original() {
     let space = &s.spaces[0];
     assert_eq!(space.tabs.len(), 1, "la pestaña se restaura, no se cierra");
     let tab = &space.tabs[0];
-    assert_eq!(tab.session_id, 0, "vuelve el terminal original");
-    assert_eq!(tab.title, "mi terminal", "vuelve el título original");
-    assert!(!tab.title_locked, "vuelve el bloqueo original");
+    assert_eq!(tab.session_id(), Some(0), "vuelve el terminal original");
+    assert_eq!(tab.title.text(), "mi terminal", "vuelve el título original");
+    assert!(!tab.title.is_locked(), "vuelve el bloqueo original");
     assert!(
-        tab.watching.is_none(),
+        matches!(tab.occupant, TabOccupant::Own(_)),
         "la pestaña deja de apuntar al visor"
     );
 }
@@ -955,8 +952,8 @@ fn escape_y_ctrl_w_en_el_visor_piden_cerrar_su_sesion() {
     {
         let s = plugin.state.read().unwrap();
         assert_eq!(s.spaces[0].tabs.len(), 1, "la pestaña no se borra");
-        assert!(s.spaces[0].tabs[0].watching.is_none(), "vuelve al terminal");
-        assert_eq!(s.spaces[0].tabs[0].session_id, 0);
+        assert!(matches!(s.spaces[0].tabs[0].occupant, TabOccupant::Own(_)), "vuelve al terminal");
+        assert_eq!(s.spaces[0].tabs[0].session_id(), Some(0));
     }
 
     // Ctrl+W hace exactamente lo mismo.
@@ -966,7 +963,7 @@ fn escape_y_ctrl_w_en_el_visor_piden_cerrar_su_sesion() {
     assert_eq!(plugin.on_key(&Key::new("w").ctrl()), KeyAction::Consume);
     assert_eq!(plugin.take_close_session_request(), Some(7));
     assert_eq!(plugin.state.read().unwrap().spaces[0].tabs.len(), 1);
-    assert_eq!(plugin.state.read().unwrap().spaces[0].tabs[0].session_id, 0);
+    assert_eq!(plugin.state.read().unwrap().spaces[0].tabs[0].session_id(), Some(0));
 
     // close_active_tab tampoco borra una pestaña ocupada por el visor.
     assert!(plugin.watch_entry(&entry));
@@ -975,7 +972,7 @@ fn escape_y_ctrl_w_en_el_visor_piden_cerrar_su_sesion() {
     assert!(plugin.close_active_tab());
     assert_eq!(plugin.take_close_session_request(), Some(7));
     assert_eq!(plugin.state.read().unwrap().spaces[0].tabs.len(), 1);
-    assert_eq!(plugin.state.read().unwrap().spaces[0].tabs[0].session_id, 0);
+    assert_eq!(plugin.state.read().unwrap().spaces[0].tabs[0].session_id(), Some(0));
 
     // Escape con modificadores no es la salida del visor.
     assert_eq!(plugin.on_key(&Key::new("Escape").ctrl()), KeyAction::Pass);
@@ -995,7 +992,7 @@ fn los_atajos_normales_de_pestana_no_cambian() {
     assert_eq!(plugin.take_close_session_request(), Some(1));
     let s = plugin.state.read().unwrap();
     assert_eq!(s.spaces[0].tabs.len(), 1, "la pestaña normal sí se cierra");
-    assert_eq!(s.spaces[0].tabs[0].session_id, 0);
+    assert_eq!(s.spaces[0].tabs[0].session_id(), Some(0));
 }
 
 #[test]
@@ -1063,7 +1060,7 @@ fn el_directorio_y_la_app_del_visor_no_tocan_la_pestana_ocupada() {
     );
     let tab = &space.tabs[0];
     assert_eq!(
-        tab.title, expected_label,
+        tab.title.text(), expected_label,
         "el título bloqueado sigue siendo el subagente"
     );
     assert_eq!(tab.app, None, "la app del visor no sustituye al subagente");
@@ -1082,14 +1079,12 @@ fn la_pestana_con_titulo_bloqueado_ignora_la_app_en_primer_plano() {
     // pinta la píldora de la barra superior.
     let bloqueada = HerdrTab {
         id: 1,
-        title: "Sleep".to_string(),
-        session_id: 7,
+        title: TabTitle::Locked("Sleep".to_string()),
         app: Some(RunningApp {
             pid: 1,
             bin: "bash".to_string(),
         }),
-        title_locked: true,
-        watching: None,
+        occupant: TabOccupant::Own(TabTerminal::Live(7)),
     };
     assert_eq!(
         tab_identity(&bloqueada),
@@ -1099,7 +1094,7 @@ fn la_pestana_con_titulo_bloqueado_ignora_la_app_en_primer_plano() {
 
     // Una pestaña normal conserva icono y nombre derivados de su app.
     let normal = HerdrTab {
-        title_locked: false,
+        title: TabTitle::Auto("terminal".to_string()),
         ..bloqueada.clone()
     };
     assert_eq!(
@@ -1125,11 +1120,11 @@ fn cambiar_de_espacio_antes_de_crear_la_sesion_enlaza_la_pestana_que_la_pidio() 
 
     let s = plugin.state.read().unwrap();
     assert_eq!(
-        s.spaces[1].tabs[0].session_id, 1,
+        s.spaces[1].tabs[0].session_id(), Some(1),
         "la sesión va a la pestaña que la pidió, no a la activa"
     );
     assert_eq!(
-        s.spaces[0].tabs[0].session_id, 0,
+        s.spaces[0].tabs[0].session_id(), Some(0),
         "la terminal de space-1 conserva su sesión"
     );
     assert_eq!(s.active_space_index, 0, "seguimos en space-1");
@@ -1179,10 +1174,10 @@ fn el_visor_no_deja_la_pestana_sin_sesion_cuando_su_terminal_aun_no_existe() {
     let space = s.spaces.get(1).expect("space-2 sigue existiendo");
     let tab = &space.tabs[0];
     assert_ne!(
-        tab.session_id, PENDING_SESSION,
+        tab.session_id(), None,
         "la pestaña nunca queda con el centinela pegado"
     );
-    assert_eq!(tab.session_id, 8, "la pestaña recibe un terminal real");
+    assert_eq!(tab.session_id(), Some(8), "la pestaña recibe un terminal real");
 }
 
 #[test]
@@ -1235,7 +1230,7 @@ fn el_boton_mas_del_topbar_no_hereda_la_sesion_de_otra_pestana() {
         let s = plugin.state.read().unwrap();
         let tab = s.spaces[0].tabs.last().expect("la pestaña nueva");
         assert_eq!(
-            tab.session_id, PENDING_SESSION,
+            tab.session_id(), None,
             "la pestaña del topbar no puede nacer con la sesión de otra"
         );
     }
@@ -1246,9 +1241,9 @@ fn el_boton_mas_del_topbar_no_hereda_la_sesion_de_otra_pestana() {
 
     let s = plugin.state.read().unwrap();
     let tab = s.spaces[0].tabs.last().expect("la pestaña nueva");
-    assert_eq!(tab.session_id, 1, "la sesión real llega a la pestaña nueva");
+    assert_eq!(tab.session_id(), Some(1), "la sesión real llega a la pestaña nueva");
     assert_eq!(
-        s.spaces[0].tabs[0].session_id, 0,
+        s.spaces[0].tabs[0].session_id(), Some(0),
         "la terminal original conserva la 0"
     );
 }
@@ -1271,8 +1266,7 @@ fn cerrar_una_pestana_pendiente_no_deja_su_shell_en_otra_pestana() {
         "la petición de la pestaña cerrada no debe sobrevivir"
     );
     assert_eq!(
-        plugin.state.read().unwrap().spaces[0].tabs[0].session_id,
-        0,
+        plugin.state.read().unwrap().spaces[0].tabs[0].session_id(), Some(0),
         "el terminal preexistente conserva su sesión"
     );
 
@@ -1289,11 +1283,10 @@ fn cerrar_una_pestana_pendiente_no_deja_su_shell_en_otra_pestana() {
     let tabs = &s.spaces[0].tabs;
     assert_eq!(tabs.len(), 2, "solo sobreviven la vieja y la nueva");
     assert_eq!(
-        tabs.last().unwrap().session_id,
-        9,
+        tabs.last().unwrap().session_id(), Some(9),
         "la sesión cae en la pestaña nueva"
     );
-    assert_eq!(tabs[0].session_id, 0, "la pestaña vieja no se toca");
+    assert_eq!(tabs[0].session_id(), Some(0), "la pestaña vieja no se toca");
 }
 
 #[test]
@@ -1336,7 +1329,7 @@ fn cerrar_una_pestana_pendiente_no_pide_cerrar_una_sesion_inexistente() {
     let requested = plugin.take_close_session_request();
     assert_ne!(
         requested,
-        Some(PENDING_SESSION),
+        Some(NO_ACTIVE_SESSION),
         "no se pide cerrar el centinela de una pestaña pendiente"
     );
     assert!(
@@ -1371,11 +1364,11 @@ fn el_visor_no_restaura_una_sesion_que_ya_se_cerro() {
     let s = plugin.state.read().unwrap();
     let tab = &s.spaces[0].tabs[0];
     assert_ne!(
-        tab.session_id, 0,
+        tab.session_id(), Some(0),
         "una sesión ya cerrada no puede volver a la pestaña"
     );
     assert_eq!(
-        tab.session_id, PENDING_SESSION,
+        tab.session_id(), None,
         "la pestaña queda pendiente"
     );
     drop(s);
@@ -1386,8 +1379,7 @@ fn el_visor_no_restaura_una_sesion_que_ya_se_cerro() {
     );
     plugin.on_session_created(8);
     assert_eq!(
-        plugin.state.read().unwrap().spaces[0].tabs[0].session_id,
-        8,
+        plugin.state.read().unwrap().spaces[0].tabs[0].session_id(), Some(8),
         "el shell fresco llega a la pestaña restaurada"
     );
 }
@@ -1422,7 +1414,7 @@ fn cerrar_un_espacio_no_cambia_al_activo_entre_nombres_repetidos() {
         activo.branch, "b1",
         "el activo sigue siendo el mismo espacio, no el primero con su nombre"
     );
-    assert_eq!(activo.tabs[0].session_id, 1);
+    assert_eq!(activo.tabs[0].session_id(), Some(1));
 }
 
 #[test]
@@ -1450,7 +1442,7 @@ fn un_spawn_fallido_no_desvia_la_siguiente_sesion_a_otra_pestana() {
     {
         let s = plugin.state.read().unwrap();
         assert!(
-            s.pending_shell_tabs.contains(&3),
+            s.host.queued().iter().any(|r| matches!(r, crate::state::HostRequest::Shell { tab_id: 3, cwd: None, .. })),
             "la petición de la segunda pestaña sigue encolada"
         );
     }
@@ -1459,15 +1451,15 @@ fn un_spawn_fallido_no_desvia_la_siguiente_sesion_a_otra_pestana() {
     {
         let s = plugin.state.read().unwrap();
         assert_eq!(
-            s.spaces[0].tabs[0].session_id, 0,
+            s.spaces[0].tabs[0].session_id(), Some(0),
             "la terminal base no se toca"
         );
         assert_eq!(
-            s.spaces[0].tabs[1].session_id, 9,
+            s.spaces[0].tabs[1].session_id(), Some(9),
             "la sesión cae en la pestaña que la pidió"
         );
         assert_eq!(
-            s.spaces[0].tabs[2].session_id, PENDING_SESSION,
+            s.spaces[0].tabs[2].session_id(), None,
             "la segunda pestaña pendiente no hereda la sesión ajena"
         );
     }
@@ -1476,8 +1468,7 @@ fn un_spawn_fallido_no_desvia_la_siguiente_sesion_a_otra_pestana() {
     assert!(plugin.take_new_session_request());
     plugin.on_session_created(10);
     assert_eq!(
-        plugin.state.read().unwrap().spaces[0].tabs[2].session_id,
-        10,
+        plugin.state.read().unwrap().spaces[0].tabs[2].session_id(), Some(10),
         "la segunda pestaña termina con su sesión real"
     );
 }
@@ -1497,8 +1488,7 @@ fn la_pestana_pendiente_reintenta_su_shell_si_la_creacion_falla() {
     plugin.on_session_created(4);
 
     assert_eq!(
-        plugin.state.read().unwrap().spaces[0].tabs[1].session_id,
-        4,
+        plugin.state.read().unwrap().spaces[0].tabs[1].session_id(), Some(4),
         "la pestaña pendiente termina con su sesión real"
     );
 }
@@ -1535,11 +1525,11 @@ fn el_visor_espera_a_que_resuelva_el_shell_en_vuelo() {
 
     let s = plugin.state.read().unwrap();
     assert_eq!(
-        s.spaces[0].tabs[1].session_id, 5,
+        s.spaces[0].tabs[1].session_id(), Some(5),
         "el shell va a la pestaña nueva"
     );
     assert_eq!(
-        s.spaces[0].tabs[0].session_id, 6,
+        s.spaces[0].tabs[0].session_id(), Some(6),
         "el visor ocupa la pestaña del clic"
     );
 }
@@ -1554,13 +1544,13 @@ fn una_configuracion_con_varios_espacios_no_inventa_sesiones() {
     {
         let s = plugin.state.read().unwrap();
         assert_eq!(s.spaces.len(), 3, "los tres espacios de la config");
-        assert_eq!(s.spaces[0].tabs[0].session_id, 0, "solo la sesión 0 existe");
+        assert_eq!(s.spaces[0].tabs[0].session_id(), Some(0), "solo la sesión 0 existe");
         assert_eq!(
-            s.spaces[1].tabs[0].session_id, PENDING_SESSION,
+            s.spaces[1].tabs[0].session_id(), None,
             "el segundo espacio nace pendiente"
         );
         assert_eq!(
-            s.spaces[2].tabs[0].session_id, PENDING_SESSION,
+            s.spaces[2].tabs[0].session_id(), None,
             "el tercer espacio nace pendiente"
         );
     }
@@ -1573,13 +1563,13 @@ fn una_configuracion_con_varios_espacios_no_inventa_sesiones() {
     assert!(!plugin.take_new_session_request(), "no queda ninguna más");
 
     let s = plugin.state.read().unwrap();
-    assert_eq!(s.spaces[0].tabs[0].session_id, 0);
+    assert_eq!(s.spaces[0].tabs[0].session_id(), Some(0));
     assert_eq!(
-        s.spaces[1].tabs[0].session_id, 1,
+        s.spaces[1].tabs[0].session_id(), Some(1),
         "la sesión 1 va al segundo espacio"
     );
     assert_eq!(
-        s.spaces[2].tabs[0].session_id, 2,
+        s.spaces[2].tabs[0].session_id(), Some(2),
         "la sesión 2 va al tercero"
     );
 }
@@ -1594,15 +1584,14 @@ fn cerrar_todas_las_sesiones_no_deja_una_pestana_con_una_sesion_muerta() {
         let s = plugin.state.read().unwrap();
         assert_eq!(s.spaces.len(), 1, "queda el espacio reconstruido");
         let tab = &s.spaces[0].tabs[0];
-        assert_ne!(tab.session_id, 0, "no puede apuntar a la sesión que murió");
-        assert_eq!(tab.session_id, PENDING_SESSION);
+        assert_ne!(tab.session_id(), Some(0), "no puede apuntar a la sesión que murió");
+        assert_eq!(tab.session_id(), None);
     }
 
     assert!(plugin.take_new_session_request(), "pide un shell fresco");
     plugin.on_session_created(5);
     assert_eq!(
-        plugin.state.read().unwrap().spaces[0].tabs[0].session_id,
-        5,
+        plugin.state.read().unwrap().spaces[0].tabs[0].session_id(), Some(5),
         "el shell fresco llega a la pestaña"
     );
 }
@@ -1651,8 +1640,10 @@ fn la_configuracion_no_duplica_ids_de_pestana() {
     let mut enlazadas: Vec<(usize, usize)> = Vec::new();
     for sp in &s.spaces {
         for t in &sp.tabs {
-            if t.session_id >= 10 {
-                enlazadas.push((t.id, t.session_id));
+            if let Some(session_id) = t.session_id() {
+                if session_id >= 10 {
+                    enlazadas.push((t.id, session_id));
+                }
             }
         }
     }
@@ -1684,8 +1675,7 @@ fn cerrar_la_pestana_del_visor_desde_el_topbar_restaura_el_terminal_original() {
 
     plugin.on_session_closed(7);
     assert_eq!(
-        plugin.state.read().unwrap().spaces[0].tabs[0].session_id,
-        0,
+        plugin.state.read().unwrap().spaces[0].tabs[0].session_id(), Some(0),
         "vuelve el terminal original"
     );
 }
@@ -1704,12 +1694,12 @@ fn cerrar_una_pestana_normal_con_el_helper_deja_el_indice_valido() {
         (
             s.spaces[0].tabs.len(),
             s.spaces[0].active_tab_index,
-            s.spaces[0].tabs[0].session_id,
+            s.spaces[0].tabs[0].session_id(),
         )
     };
     assert_eq!(len, 1);
     assert!(active < len, "el índice activo queda dentro de rango");
-    assert_eq!(session, 0);
+    assert_eq!(session, Some(0));
     assert_eq!(plugin.take_close_session_request(), Some(1));
 }
 
@@ -1734,15 +1724,17 @@ fn un_segundo_clic_en_agents_cambia_el_visor_sin_perder_el_terminal_original() {
         .next()
         .expect("un subagente visible");
     assert!(plugin.watch_entry(&b));
-    assert_eq!(
-        plugin.state.read().unwrap().spaces[0].tabs[0]
-            .watching
-            .as_ref()
-            .expect("sigue apuntando al original")
-            .session_id,
-        Some(0),
-        "el terminal original no se pierde"
-    );
+    {
+        let s = plugin.state.read().unwrap();
+        let TabOccupant::Viewer { previous, .. } = &s.spaces[0].tabs[0].occupant else {
+            panic!("sigue apuntando al original");
+        };
+        assert_eq!(
+            previous.terminal.session_id(),
+            Some(0),
+            "el terminal original no se pierde"
+        );
+    }
     assert_eq!(
         plugin.take_close_session_request(),
         Some(7),
@@ -1754,14 +1746,14 @@ fn un_segundo_clic_en_agents_cambia_el_visor_sin_perder_el_terminal_original() {
     plugin.on_session_created(8);
     // El cierre del visor viejo ya no coincide con la pestaña.
     plugin.on_session_closed(7);
-    assert_eq!(plugin.state.read().unwrap().spaces[0].tabs[0].session_id, 8);
+    assert_eq!(plugin.state.read().unwrap().spaces[0].tabs[0].session_id(), Some(8));
 
     plugin.on_session_closed(8);
     let s = plugin.state.read().unwrap();
     let tab = &s.spaces[0].tabs[0];
-    assert_eq!(tab.session_id, 0, "vuelve el terminal original");
-    assert_eq!(tab.title, "terminal", "vuelve el título original");
-    assert!(!tab.title_locked);
+    assert_eq!(tab.session_id(), Some(0), "vuelve el terminal original");
+    assert_eq!(tab.title.text(), "terminal", "vuelve el título original");
+    assert!(!tab.title.is_locked());
 }
 
 #[test]
@@ -1792,8 +1784,7 @@ fn un_visor_en_vuelo_cuya_pestana_desaparece_no_enlaza_la_sesion_a_otra_pestana(
     );
     plugin.on_session_created(9);
     assert_eq!(
-        plugin.state.read().unwrap().spaces[0].tabs[0].session_id,
-        5,
+        plugin.state.read().unwrap().spaces[0].tabs[0].session_id(), Some(5),
         "la pestaña restante no recibe la sesión del visor"
     );
 }
@@ -1803,12 +1794,23 @@ fn una_sesion_que_herdr_no_pidio_no_toca_sus_pestanas() {
     let plugin = HerdrPlugin::default();
     {
         let mut s = plugin.state.write().unwrap();
-        s.spaces[0].tabs[0].watching = Some(WatchedTab {
-            session_id: Some(0),
-            title: "terminal".to_string(),
-            title_locked: false,
-        });
-        s.pending_viewer_title = Some("no tocar".to_string());
+        s.spaces[0].tabs[0].occupant = TabOccupant::Viewer {
+            session: TabTerminal::Pending,
+            previous: OwnSnapshot {
+                terminal: TabTerminal::Live(0),
+                title: TabTitle::Auto("terminal".to_string()),
+            },
+        };
+        s.host.enqueue_viewer(
+            1,
+            PendingWatch {
+                session_hash: "h".to_string(),
+                incarnation: "i".to_string(),
+                agent_label: "no tocar".to_string(),
+                presence_dir: std::path::PathBuf::from("/tmp"),
+            },
+            TabTitle::Locked("no tocar".to_string()),
+        );
     }
     let antes = {
         let s = plugin.state.read().unwrap();
@@ -1817,7 +1819,7 @@ fn una_sesion_que_herdr_no_pidio_no_toca_sus_pestanas() {
             .flat_map(|sp| {
                 sp.tabs
                     .iter()
-                    .map(|t| (t.session_id, t.title.clone(), t.title_locked))
+                    .map(|t| (t.session_id(), t.title.clone(), t.occupant.clone()))
             })
             .collect::<Vec<_>>()
     };
@@ -1831,7 +1833,7 @@ fn una_sesion_que_herdr_no_pidio_no_toca_sus_pestanas() {
             .flat_map(|sp| {
                 sp.tabs
                     .iter()
-                    .map(|t| (t.session_id, t.title.clone(), t.title_locked))
+                    .map(|t| (t.session_id(), t.title.clone(), t.occupant.clone()))
             })
             .collect::<Vec<_>>()
     };
@@ -1839,10 +1841,13 @@ fn una_sesion_que_herdr_no_pidio_no_toca_sus_pestanas() {
         antes, despues,
         "una sesión ajena no se enlaza a las pestañas de herdr"
     );
-    assert_eq!(
-        plugin.state.read().unwrap().pending_viewer_title.as_deref(),
-        Some("no tocar"),
-        "no se consume el título del visor"
+    let s = plugin.state.read().unwrap();
+    assert!(
+        matches!(
+            s.host.queued().front(),
+            Some(crate::state::HostRequest::Viewer { title: TabTitle::Locked(label), .. }) if label == "no tocar"
+        ),
+        "no se consume el pedido del visor"
     );
 }
 
@@ -1864,11 +1869,11 @@ fn recargar_una_configuracion_con_la_sesion_cero_muerta_no_la_restaura() {
         let s = plugin.state.read().unwrap();
         assert_eq!(s.spaces.len(), 2);
         assert_ne!(
-            s.spaces[0].tabs[0].session_id, 0,
+            s.spaces[0].tabs[0].session_id(), Some(0),
             "no restaura la sesión que ya murió"
         );
-        assert_eq!(s.spaces[0].tabs[0].session_id, PENDING_SESSION);
-        assert_eq!(s.spaces[1].tabs[0].session_id, PENDING_SESSION);
+        assert_eq!(s.spaces[0].tabs[0].session_id(), None);
+        assert_eq!(s.spaces[1].tabs[0].session_id(), None);
     }
 
     // Las dos pestañas piden su shell y lo reciben en orden.
@@ -1877,8 +1882,8 @@ fn recargar_una_configuracion_con_la_sesion_cero_muerta_no_la_restaura() {
     assert!(plugin.take_new_session_request());
     plugin.on_session_created(4);
     let s = plugin.state.read().unwrap();
-    assert_eq!(s.spaces[0].tabs[0].session_id, 3);
-    assert_eq!(s.spaces[1].tabs[0].session_id, 4);
+    assert_eq!(s.spaces[0].tabs[0].session_id(), Some(3));
+    assert_eq!(s.spaces[1].tabs[0].session_id(), Some(4));
 }
 
 #[test]
@@ -1918,12 +1923,12 @@ fn la_sesion_activa_no_cae_en_la_cero_cuando_no_hay_pestana_activa() {
     plugin.state.write().unwrap().active_space_index = 5;
     assert_eq!(
         plugin.active_session(),
-        PENDING_SESSION,
+        NO_ACTIVE_SESSION,
         "sin pestaña activa no se cae en la sesión 0"
     );
 
     plugin.state.write().unwrap().spaces.clear();
-    assert_eq!(plugin.active_session(), PENDING_SESSION);
+    assert_eq!(plugin.active_session(), NO_ACTIVE_SESSION);
 }
 
 #[test]
@@ -1950,26 +1955,16 @@ fn un_segundo_clic_mientras_el_visor_esta_en_vuelo_no_pierde_la_peticion() {
 
     {
         let s = plugin.state.read().unwrap();
-        assert_eq!(
-            s.in_flight,
-            Some(crate::state::InFlight::Viewer(1)),
-            "el visor de A sigue en vuelo"
-        );
-        assert_eq!(
-            s.pending_watch
-                .as_ref()
-                .expect("petición viva")
-                .session_hash,
-            WATCH_HASH,
-            "la petición en vuelo sigue siendo la de A"
-        );
+        assert!(matches!(
+            s.host.in_flight(),
+            Some(crate::state::HostRequest::Viewer { tab_id: 1, watch, .. }) if watch.session_hash == WATCH_HASH
+        ), "el visor de A sigue en vuelo con la petición correcta");
     }
 
     plugin.on_session_created(7);
     plugin.on_session_closed(7);
     assert_eq!(
-        plugin.state.read().unwrap().spaces[0].tabs[0].session_id,
-        0,
+        plugin.state.read().unwrap().spaces[0].tabs[0].session_id(), Some(0),
         "vuelve el terminal original"
     );
 }
@@ -2002,12 +1997,10 @@ fn el_visor_no_borra_la_pestana_si_su_watching_se_perdio_en_el_camino() {
     );
 
     // El cierre del visor 7 se procesa antes de que B enlace: la pestaña
-    // pierde su `watching` y vuelve al terminal original.
+    // pierde su camino de vuelta y vuelve al terminal original.
     plugin.on_session_closed(7);
     assert!(
-        plugin.state.read().unwrap().spaces[0].tabs[0]
-            .watching
-            .is_none(),
+        matches!(plugin.state.read().unwrap().spaces[0].tabs[0].occupant, TabOccupant::Own(_)),
         "el camino de vuelta se perdió en el intermedio"
     );
 
@@ -2023,7 +2016,7 @@ fn el_visor_no_borra_la_pestana_si_su_watching_se_perdio_en_el_camino() {
         "la pestaña del usuario no se borra"
     );
     let tab1 = s.spaces[0].tabs.iter().find(|t| t.id == 1).unwrap();
-    assert_eq!(tab1.session_id, 0, "vuelve el terminal original");
+    assert_eq!(tab1.session_id(), Some(0), "vuelve el terminal original");
 }
 
 #[test]
@@ -2059,24 +2052,10 @@ fn un_clic_en_otra_pestana_mientras_el_visor_esta_en_vuelo_no_pisa_la_peticion()
 
     {
         let s = plugin.state.read().unwrap();
-        assert_eq!(
-            s.in_flight,
-            Some(crate::state::InFlight::Viewer(1)),
-            "el visor de A sigue en vuelo sobre la pestaña 1"
-        );
-        assert_eq!(
-            s.pending_watch
-                .as_ref()
-                .expect("petición viva")
-                .session_hash,
-            WATCH_HASH,
-            "la petición en vuelo sigue siendo la de A"
-        );
-        assert_eq!(
-            s.pending_viewer_tab,
-            Some(1),
-            "sigue apuntando a la pestaña 1"
-        );
+        assert!(matches!(
+            s.host.in_flight(),
+            Some(crate::state::HostRequest::Viewer { tab_id: 1, watch, .. }) if watch.session_hash == WATCH_HASH
+        ), "el visor de A sigue en vuelo sobre la pestaña 1 con la petición correcta");
     }
 
     plugin.on_session_created(7);
@@ -2093,8 +2072,8 @@ fn un_clic_en_otra_pestana_mientras_el_visor_esta_en_vuelo_no_pisa_la_peticion()
         .iter()
         .find(|t| t.id == 2)
         .expect("pestaña 2");
-    assert_eq!(tab1.session_id, 0, "la pestaña 1 vuelve a su terminal");
-    assert_eq!(tab2.session_id, 5, "la pestaña 2 no se toca");
+    assert_eq!(tab1.session_id(), Some(0), "la pestaña 1 vuelve a su terminal");
+    assert_eq!(tab2.session_id(), Some(5), "la pestaña 2 no se toca");
 }
 
 #[test]
@@ -2117,10 +2096,10 @@ fn salir_del_visor_restaura_el_terminal_sin_esperar_al_nucleo() {
         let s = plugin.state.read().unwrap();
         assert_eq!(s.spaces.len(), 1);
         let tab = &s.spaces[0].tabs[0];
-        assert_eq!(tab.session_id, 0, "el terminal original vuelve en el acto");
-        assert_eq!(tab.title, "terminal");
-        assert!(!tab.title_locked);
-        assert!(tab.watching.is_none());
+        assert_eq!(tab.session_id(), Some(0), "el terminal original vuelve en el acto");
+        assert_eq!(tab.title.text(), "terminal");
+        assert!(!tab.title.is_locked());
+        assert!(matches!(tab.occupant, TabOccupant::Own(_)));
     }
     assert_eq!(plugin.active_session(), 0);
     assert_eq!(plugin.take_close_session_request(), Some(7));
@@ -2129,8 +2108,8 @@ fn salir_del_visor_restaura_el_terminal_sin_esperar_al_nucleo() {
     plugin.on_session_closed(7);
     let s = plugin.state.read().unwrap();
     assert_eq!(s.spaces.len(), 1, "el espacio sigue vivo");
-    assert_eq!(s.spaces[0].tabs[0].session_id, 0);
-    assert!(s.spaces[0].tabs[0].watching.is_none());
+    assert_eq!(s.spaces[0].tabs[0].session_id(), Some(0));
+    assert!(matches!(s.spaces[0].tabs[0].occupant, TabOccupant::Own(_)));
 }
 
 #[test]
@@ -2152,8 +2131,8 @@ fn cerrar_con_la_equis_el_visor_restaura_el_terminal_sin_esperar_al_nucleo() {
         let s = plugin.state.read().unwrap();
         assert_eq!(s.spaces[0].tabs.len(), 1, "la pestaña no se borra");
         let tab = &s.spaces[0].tabs[0];
-        assert_eq!(tab.session_id, 0, "restaura en el acto");
-        assert!(tab.watching.is_none());
+        assert_eq!(tab.session_id(), Some(0), "restaura en el acto");
+        assert!(matches!(tab.occupant, TabOccupant::Own(_)));
     }
     assert_eq!(plugin.take_close_session_request(), Some(7));
 }
@@ -2187,10 +2166,10 @@ fn salir_de_un_visor_sin_terminal_pide_un_shell() {
         let s = plugin.state.read().unwrap();
         let tab = s.spaces[0].tabs.iter().find(|t| t.id == 2).unwrap();
         assert_eq!(
-            tab.session_id, PENDING_SESSION,
+            tab.session_id(), None,
             "sin terminal al que volver"
         );
-        assert!(tab.watching.is_none());
+        assert!(matches!(tab.occupant, TabOccupant::Own(_)));
     }
     assert!(plugin.take_new_session_request(), "pide un shell fresco");
     plugin.on_session_created(8);
@@ -2200,8 +2179,7 @@ fn salir_de_un_visor_sin_terminal_pide_un_shell() {
             .iter()
             .find(|t| t.id == 2)
             .unwrap()
-            .session_id,
-        8
+            .session_id(), Some(8)
     );
 }
 
@@ -2332,35 +2310,27 @@ fn clic_en_espacio_con_atencion_selecciona_pestana_que_la_requiere() {
         s.spaces[0].tabs = vec![
             HerdrTab {
                 id: 1,
-                title: "term 1".to_string(),
-                session_id: 10,
+                title: TabTitle::Auto("term 1".to_string()),
                 app: None,
-                title_locked: false,
-                watching: None,
+                occupant: TabOccupant::Own(TabTerminal::Live(10)),
             },
             HerdrTab {
                 id: 2,
-                title: "term 2".to_string(),
-                session_id: 20,
+                title: TabTitle::Auto("term 2".to_string()),
                 app: None,
-                title_locked: false,
-                watching: None,
+                occupant: TabOccupant::Own(TabTerminal::Live(20)),
             },
             HerdrTab {
                 id: 3,
-                title: "term 3".to_string(),
-                session_id: 30,
+                title: TabTitle::Auto("term 3".to_string()),
                 app: None,
-                title_locked: false,
-                watching: None,
+                occupant: TabOccupant::Own(TabTerminal::Live(30)),
             },
             HerdrTab {
                 id: 4,
-                title: "term 4".to_string(),
-                session_id: 40,
+                title: TabTitle::Auto("term 4".to_string()),
                 app: None,
-                title_locked: false,
-                watching: None,
+                occupant: TabOccupant::Own(TabTerminal::Live(40)),
             },
         ];
         s.spaces[0].active_tab_index = 0;
@@ -2412,11 +2382,9 @@ fn needs_animation_solo_con_marcador_animado_a_la_vista() {
             custom_color: None,
             tabs: vec![HerdrTab {
                 id: 99,
-                title: "pi".to_string(),
-                session_id: 7,
+                title: TabTitle::Auto("pi".to_string()),
                 app: None,
-                title_locked: false,
-                watching: None,
+                occupant: TabOccupant::Own(TabTerminal::Live(7)),
             }],
             active_tab_index: 0,
         });
@@ -2469,11 +2437,9 @@ fn three_spaces(plugin: &HerdrPlugin) {
             custom_color: None,
             tabs: vec![HerdrTab {
                 id: 100 + n,
-                title: "terminal".to_string(),
-                session_id: PENDING_SESSION,
+                title: TabTitle::Auto("terminal".to_string()),
                 app: None,
-                title_locked: false,
-                watching: None,
+                occupant: TabOccupant::Own(TabTerminal::Pending),
             }],
             active_tab_index: 0,
         });
@@ -2863,11 +2829,8 @@ fn pestana_nueva_hereda_el_cwd_de_la_activa() {
     // Va por la cola con cwd, no por la de shell por defecto.
     {
         let s = plugin.state.read().unwrap();
-        assert!(s.pending_shell_tabs.iter().all(|id| *id != tab_id));
-        assert!(s
-            .pending_cwd_shell_tabs
-            .iter()
-            .any(|(id, cwd)| *id == tab_id && cwd == &PathBuf::from("/tmp/proyecto")));
+        assert!(!s.host.queued().iter().any(|r| matches!(r, crate::state::HostRequest::Shell { tab_id: id, cwd: None, .. } if *id == tab_id)));
+        assert!(s.host.queued().iter().any(|r| matches!(r, crate::state::HostRequest::Shell { tab_id: id, cwd: Some(cwd), .. } if *id == tab_id && cwd == &PathBuf::from("/tmp/proyecto"))));
     }
     // El núcleo pide el spawn con ese cwd.
     let cfg = plugin.take_spawn_session_request().expect("spawn con cwd");
@@ -2881,7 +2844,7 @@ fn pestana_nueva_hereda_el_cwd_de_la_activa() {
         .flat_map(|sp| sp.tabs.iter())
         .find(|t| t.id == tab_id)
         .expect("tab");
-    assert_eq!(tab.session_id, 41);
+    assert_eq!(tab.session_id(), Some(41));
 }
 
 #[test]
@@ -2896,8 +2859,8 @@ fn pestana_nueva_sin_cwd_usa_shell_por_defecto() {
         .expect("tab");
     {
         let s = plugin.state.read().unwrap();
-        assert!(s.pending_shell_tabs.contains(&tab_id));
-        assert!(s.pending_cwd_shell_tabs.is_empty());
+        assert!(s.host.queued().iter().any(|r| matches!(r, crate::state::HostRequest::Shell { tab_id: id, cwd: None, .. } if *id == tab_id)));
+        assert!(!s.host.queued().iter().any(|r| matches!(r, crate::state::HostRequest::Shell { cwd: Some(_), .. })));
     }
     assert!(plugin.take_new_session_request());
     plugin.on_session_created(42);
@@ -2908,7 +2871,7 @@ fn pestana_nueva_sin_cwd_usa_shell_por_defecto() {
         .flat_map(|sp| sp.tabs.iter())
         .find(|t| t.id == tab_id)
         .expect("tab");
-    assert_eq!(tab.session_id, 42);
+    assert_eq!(tab.session_id(), Some(42));
 }
 
 #[test]
@@ -2930,7 +2893,7 @@ fn pestana_cerrada_olvida_su_peticion_con_cwd() {
     plugin.state.write().unwrap().forget_tab(tab_id);
     {
         let s = plugin.state.read().unwrap();
-        assert!(s.pending_cwd_shell_tabs.is_empty());
+        assert!(!s.host.queued().iter().any(|r| matches!(r, crate::state::HostRequest::Shell { cwd: Some(_), .. })));
     }
     // Sin visor ni colas, no hay spawn que pedir.
     assert!(plugin.take_spawn_session_request().is_none());
@@ -2939,15 +2902,17 @@ fn pestana_cerrada_olvida_su_peticion_con_cwd() {
         .state
         .write()
         .unwrap()
-        .pending_cwd_shell_tabs
-        .push_back((9999, PathBuf::from("/tmp/x")));
+        .host
+        .enqueue_shell(9999, Some(PathBuf::from("/tmp/x")));
     assert!(plugin.take_spawn_session_request().is_none());
-    assert!(plugin
+    assert!(!plugin
         .state
         .read()
         .unwrap()
-        .pending_cwd_shell_tabs
-        .is_empty());
+        .host
+        .queued()
+        .iter()
+        .any(|r| matches!(r, crate::state::HostRequest::Shell { cwd: Some(_), .. })));
 }
 
 /// La sesión creada enlaza el panel que el plugin anunció al lanzarla.
@@ -2970,8 +2935,9 @@ fn la_sesion_nueva_enlaza_el_panel_que_se_anuncio() {
         .state
         .read()
         .unwrap()
-        .pending_panel
-        .clone()
+        .host
+        .pending_panel()
+        .map(str::to_owned)
         .expect("panel acuñado");
     assert_eq!(panel, crate::state::panel_id(tab_id));
 
@@ -2979,7 +2945,7 @@ fn la_sesion_nueva_enlaza_el_panel_que_se_anuncio() {
 
     let s = plugin.state.read().unwrap();
     assert_eq!(s.panel_reports.session(&panel), Some(41));
-    assert!(s.pending_panel.is_none(), "el panel pendiente se consume");
+    assert!(s.host.pending_panel().is_none(), "el panel pendiente se consume");
 }
 
 /// Sin socket declarado no se anuncia nada.

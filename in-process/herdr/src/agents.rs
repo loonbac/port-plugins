@@ -413,7 +413,7 @@ pub fn spawn_background_refresher(
                                     .enumerate()
                                     .filter_map(|(idx, space)| {
                                         let matches = space.tabs.iter().any(|t| {
-                                            s.session_cwds.get(&t.session_id) == Some(&cwd)
+                                            s.session_cwds.get(&t.session_id().unwrap_or(usize::MAX)) == Some(&cwd)
                                         });
                                         matches.then_some(idx)
                                     })

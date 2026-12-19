@@ -15,7 +15,7 @@ use port_plugin_api::Rgb;
 use port_plugin_api::{AgentState, Arg, Ret, Service, ServiceError};
 use serde_json::{json, Value};
 
-use crate::state::HerdrState;
+use crate::state::{HerdrState, NO_ACTIVE_SESSION};
 
 /// Identificador con el que se busca este servicio.
 pub(crate) const LAYOUT_SERVICE_ID: &str = "herdr";
@@ -70,10 +70,10 @@ pub(crate) fn layout_json(state: &HerdrState) -> Value {
                 .tabs
                 .iter()
                 .map(|tab| {
-                    let entry = state.agents.get(&tab.session_id);
+                    let entry = state.agents.get(&tab.session_id().unwrap_or(NO_ACTIVE_SESSION));
                     json!({
-                        "title": tab.title,
-                        "session": tab.session_id,
+                        "title": tab.title.text(),
+                        "session": tab.session_id().unwrap_or(NO_ACTIVE_SESSION),
                         "agent": agent_name(entry.map(|(agent, _)| *agent)),
                         // Un estado que nadie vio reclama atención; uno sin dato
                         // no reclama nada.
@@ -112,7 +112,7 @@ fn hex(color: Rgb) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::state::{default_space, HerdrTab, PENDING_SESSION};
+    use crate::state::{default_space, HerdrTab, TabOccupant, TabTerminal, TabTitle};
 
     /// Estado con un espacio y una pestaña, para mirar la forma del JSON.
     fn estado_de_prueba() -> HerdrState {
@@ -188,11 +188,9 @@ mod tests {
         };
         state.spaces[0].tabs.push(HerdrTab {
             id: 99,
-            title: "pendiente".to_string(),
-            session_id: PENDING_SESSION,
+            title: TabTitle::Auto("pendiente".to_string()),
             app: None,
-            title_locked: false,
-            watching: None,
+            occupant: TabOccupant::Own(TabTerminal::Pending),
         });
 
         let value = layout_json(&state);
