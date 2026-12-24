@@ -17,7 +17,11 @@
 //! trail's Y interpolates between the previous and current centers,
 //! so continuous movement across rows (backspace deletion wrapping
 //! up lines) sweeps as one thin line instead of jumping full-cell
-//! blocks row by row. Shapes (Beam/Underline) and
+//! blocks row by row. The plugin draws its own cursor in every
+//! phase, so it sets `TickCtx.hide_cursor = true` (the host then
+//! skips the native cursor); once settled, the block blinks on/off
+//! every ~530 ms (Ghostty-style) with hide_cursor kept true through
+//! the OFF phase. Shapes (Beam/Underline) and
 //! the host cursor color do not port: `FrameInfo` carries neither, so
 //! the cursor always paints as a full block in `CURSOR_RGB`.
 //!
@@ -129,15 +133,15 @@ pub fn plugin_hook(state: u64, op: u64, arg: u64) -> u64 {
     } else {
         st.ticks_since_change = st.ticks_since_change + 1u64
     }
-    if st.has_prev && st.has_cur && (st.prev_col != st.cur_col || st.prev_row != st.cur_row) {
+    if st.has_cur {
+        // We draw our own cursor from here on: suppress the native one
+        // (host contract: reset to false before every tick round).
+        // Kept true during the blink OFF phase too — nothing visible
+        // is exactly the blink. The !cursor_visible path above returns
+        // before this, leaving hide_cursor false as required.
+        ctx.hide_cursor = true
         let raw = st.ticks_since_change.to_f32() * TICK_MS / DURATION_MS
-        if raw >= 1.0 {
-            // Animation finished: collapse prev onto cur so no later
-            // tick can repaint the trail from a stale start cell.
-            st.prev_col = st.cur_col
-            st.prev_row = st.cur_row
-        }
-        if raw < 1.0 {
+        if st.has_prev && (st.prev_col != st.cur_col || st.prev_row != st.cur_row) && raw < 1.0 {
             let eased = ease_out_cubic(raw)
             let mid_col = lerp(st.prev_col, st.cur_col, eased)
             let mid_row = st.cur_row
@@ -165,6 +169,24 @@ pub fn plugin_hook(state: u64, op: u64, arg: u64) -> u64 {
                 h: cell_h,
                 color: pack_color(255u32, CURSOR_RGB),
             })
+        } else {
+            // Settled: collapse prev onto cur (no stale start cell can
+            // ever repaint) and blink the block ~530 ms on / off.
+            // hide_cursor stays true in both phases.
+            st.prev_col = st.cur_col
+            st.prev_row = st.cur_row
+            st.has_prev = true
+            let elapsed_ms = st.ticks_since_change * 16u64
+            let blink_ms = if elapsed_ms > 120u64 { elapsed_ms - 120u64 } else { 0u64 }
+            if blink_ms / 530u64 % 2u64 == 0u64 {
+                ctx.cmds.push(port.hot_plugins.paint.PaintCmd.Rect {
+                    x: st.cur_col * cell_w,
+                    y: st.cur_row * cell_h,
+                    w: cell_w,
+                    h: cell_h,
+                    color: pack_color(255u32, CURSOR_RGB),
+                })
+            }
         }
     }
     std.hot.box_put<port.hot_plugins.paint.TickCtx>(arg, move ctx)
