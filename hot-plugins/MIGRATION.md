@@ -70,12 +70,15 @@ reporta acá y en el cierre, no se parchea.
   forma Block siempre). Nota de layout: como la caja es nominal, cada
   cambio de layout de `TickCtx`/`FrameInfo` exige re-vendored +
   rebuild + redeploy sincronizados con el bump. Fila del prompt al
-  fondo (medido por el host, L105): con pantalla llena, la fila
-  publicada coincide con la celda del cursor nativo (offset 0 al
-  fondo; cruda y corregida son la misma). Lo desplazado que se veía
-  en capturas durante el tecleo era la animación X en curso más los
-  saltos de fila del redraw de fish a mitad de frame; con el fix de
-  Y-snap (solo X anima) la fila del bloque es siempre la nativa.
+  fondo (re-medido por el plugin, confirmando L105 del host): sonda
+  con barras a alturas `cursor_row`/`trow` durante tecleo con la
+  pantalla llena — ambas 954px (fila 45, offset 0): la fila publicada
+  ES la del cursor nativo. El desplazamiento anterior era artefacto
+  de la constante calibrada vieja (16.8pt vs 21pt reales) más
+  capturas a mitad de frame; con métricas reales y Y-snap el bloque
+  comparte la fila del nativo, incluida la última. En reposo tras
+  scroll el host publica `cursor_visible=false` (frame.cursor None
+  con fila+offset fuera de rango) y el plugin no pinta: consistente.
 - **G2 — Notificaciones de sesión cableadas.** Frame/cwd/app/agent/resize
   hacia los hooks de espacio, en la ventana. Desbloquea: port-mobile, herdr.
 - **G3 — Ops hot más allá de key/tick.** Un protocolo de ops estable para
