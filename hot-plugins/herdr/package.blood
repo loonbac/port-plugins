@@ -1,0 +1,10 @@
+Package {
+    name: "port_herdr_hot"
+    src: "src"
+    entry: "port.herdr.main.main"
+    ffi: Ffi {
+        symbols: [
+            "plugin_hook",
+        ]
+    }
+}

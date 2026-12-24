@@ -1,0 +1,86 @@
+//! VENDORED VERBATIM from port/blood/hot-plugins/src/paint.blood (master 56ee2c1):
+//! the tick paint box is typed nominally as port.hot_plugins.paint.TickCtx, so the
+//! plugin must define the identical type under the identical namespace (a mirror
+//! type under another namespace traps in std.hot.hot_check). Re-copy when the host
+//! changes PaintCmd/FrameInfo/TickCtx.
+//! Minimal generic painting surface for hot plugins.
+//!
+//! The host deliberately has no per-feature plugin support: a hot
+//! plugin runs in-process and, on its tick hook, may push `PaintCmd`s
+//! into a shared hot box (the handle arrives as the tick `arg`). The
+//! window drains that box after its own layers and executes the
+//! commands verbatim — the plugin decides what to draw (cursor
+//! trails, HUDs, decorations) with zero host feature code.
+//!
+//! Coordinates are logical points relative to the terminal content
+//! origin (inside the padding), the same space the host's own paint
+//! marks use. Colors pack as `0xAARRGGBB`.
+
+namespace port.hot_plugins.paint
+
+/// One drawing command queued by a hot plugin for the current frame.
+pub enum PaintCmd {
+    Rect { x: f32, y: f32, w: f32, h: f32, color: u32 }
+    Text { x: f32, y: f32, text: str, color: u32 }
+}
+
+/// Frame context the host publishes into a hot box before each tick so
+/// plugins can position their drawings without host feature code.
+/// `cursor_visible` is false when there is no visible cursor cell.
+/// `cursor_row` is ABSOLUTE (viewport row + display_offset): subtract
+/// `display_offset` to paint at viewport coordinates.
+/// `cell_width`/`cell_height` are the measured logical cell size.
+/// Fields only ever append (deployed plugins vendor this file
+/// textually and must re-vendor + rebuild when it changes).
+pub struct FrameInfo {
+    pub cols: u64
+    pub rows: u64
+    pub cursor_row: u64
+    pub cursor_col: u64
+    pub cursor_visible: bool
+    pub display_offset: u64
+    // Logical cell size in points (raw frame geometry, like cols/rows).
+    pub cell_width: f32
+    pub cell_height: f32
+}
+
+/// Per-tick context shared through ONE hot box (the tick `arg`): the
+/// host publishes `info` before calling hooks; the plugin pushes into
+/// `cmds` during its tick; the draw drains `cmds` after its own layers.
+pub struct TickCtx {
+    // Current paint layer: replaced (cleared) by the host at publish
+    // time before each tick round; tick hooks push this round's cmds.
+    // Draws read the layer without consuming it, so it persists
+    // across presents until the next tick replaces it.
+    pub cmds: Vec<PaintCmd>
+    pub info: FrameInfo
+    // Set by a tick hook that draws its own cursor: the host skips
+    // rendering the native cursor while this is true. Reset to false
+    // by the host before every tick round; a plugin that wants the
+    // native cursor suppressed sets it during its tick.
+    pub hide_cursor: bool
+}
+
+pub fn color(a: u8, r: u8, g: u8, b: u8) -> u32 {
+    a.to_u32() * 16777216u32 + r.to_u32() * 65536u32 + g.to_u32() * 256u32 + b.to_u32()
+}
+
+pub fn color_rgb(r: u8, g: u8, b: u8) -> u32 {
+    color(255u8, r, g, b)
+}
+
+pub fn alpha_of(c: u32) -> f32 {
+    ((c / 16777216u32) % 256u32).to_f32() / 255.0
+}
+
+pub fn red_of(c: u32) -> u8 {
+    ((c / 65536u32) % 256u32).to_u8()
+}
+
+pub fn green_of(c: u32) -> u8 {
+    ((c / 256u32) % 256u32).to_u8()
+}
+
+pub fn blue_of(c: u32) -> u8 {
+    (c % 256u32).to_u8()
+}

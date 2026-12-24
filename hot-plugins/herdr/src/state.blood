@@ -1,0 +1,20 @@
+//! State carried by the `herdr` hot image across reload generations:
+//! the workspace/window model the sidebar and tab bar render. The
+//! host publishes no session data (gap G2 in ../MIGRATION.md), so this
+//! model is owned by the plugin and driven purely by key hooks.
+
+namespace port.herdr
+
+/// Owned workspace model stored in the `std.hot` box.
+@repr(C) pub struct HerdrState {
+    /// Non-install hook calls seen.
+    pub calls: u64
+    /// Number of workspaces (1..=9); slots beyond this are unused.
+    pub ws_count: u64
+    /// Index of the active workspace (0-based).
+    pub active_ws: u64
+    /// Window count per workspace slot (9 slots; 0 = unused slot).
+    pub win_counts: Vec<u64>
+    /// Active window index per workspace slot (0-based).
+    pub active_win: Vec<u64>
+}

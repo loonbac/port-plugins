@@ -1,0 +1,239 @@
+//! `herdr` as a Blood hot dylib: left workspace sidebar + top window
+//! tab bar, drawn entirely through the generic paint surface, with
+//! the workspace/window model owned by the plugin and driven by the
+//! hot key hook. Visual + navigation logic only: the host publishes
+//! no session data (gap G2 in ../MIGRATION.md), so workspaces here
+//! are plugin-side lists — they do not spawn PTY sessions.
+//!
+//! Keys (all consume the chord; everything else passes to the PTY):
+//! - `Alt+N`        new workspace (max 9), becomes active
+//! - `Alt+1..9`     switch to workspace 1..9 (if it exists)
+//! - `Alt+T`        new window in the active workspace (max 9)
+//! - `Alt+W`        close the active window (workspace keeps >= 1)
+//! - `Alt+Right`/`Alt+L`  next window, `Alt+Left`/`Alt+H` previous
+//!
+//! The cursor is never drawn by this plugin (`hide_cursor` stays
+//! false; the native cursor remains visible).
+
+namespace port.herdr.main
+
+priv const PACK_CTRL: u32 = 1u32 << 24u32
+priv const PACK_ALT: u32 = 1u32 << 25u32
+priv const PACK_SHIFT: u32 = 1u32 << 26u32
+priv const PACK_NAMED: u32 = 1u32 << 21u32
+priv const NAMED_LEFT: u32 = 11u32
+priv const NAMED_RIGHT: u32 = 12u32
+priv const DECISION_CONSUME: u64 = 1u64 << 32u64
+
+priv const COLOR_PANEL: u32 = 0xFF14161Bu32
+priv const COLOR_SLOT: u32 = 0xFF1E222Bu32
+priv const COLOR_SLOT_ACTIVE: u32 = 0xFF24384Du32
+priv const COLOR_LINE: u32 = 0xFF30363Du32
+priv const COLOR_ACCENT: u32 = 0xFF58A6FFu32
+priv const COLOR_TEXT: u32 = 0xFFC9D1D9u32
+priv const COLOR_DIM: u32 = 0xFF8B949Eu32
+priv const COLOR_TAB_BG: u32 = 0xFF1B1F27u32
+priv const COLOR_TAB_ACTIVE: u32 = 0xFF2D333Bu32
+
+priv const MAX_WS: u64 = 9u64
+priv const MAX_WIN: u64 = 9u64
+
+/// Entry point resolved by the host with `dlsym("plugin_hook")`.
+/// op 0 = install, 1 = tick (arg = paint box), 2 = key (arg = packed key).
+@export("plugin_hook")
+pub fn plugin_hook(state: u64, op: u64, arg: u64) -> u64 {
+    if op == 0u64 {
+        let counts: Vec<u64> = []
+        let actives: Vec<u64> = []
+        for _ in 0..9 {
+            counts.push(0u64)
+            actives.push(0u64)
+        }
+        counts[0] = 1u64
+        counts[1] = 1u64
+        let st = port.herdr.HerdrState {
+            calls: 0u64, ws_count: 2u64, active_ws: 0u64,
+            win_counts: counts, active_win: actives,
+        }
+        return std.hot.box_new<port.herdr.HerdrState>(move st)
+    }
+    let st: port.herdr.HerdrState = std.hot.box_take<port.herdr.HerdrState>(state)
+    defer std.hot.box_put<port.herdr.HerdrState>(state, move st)
+    st.calls = st.calls + 1u64
+    if op == 2u64 {
+        let handled = handle_key(mut st, arg.to_u32())
+        if handled {
+            return DECISION_CONSUME | arg
+        }
+        return arg & 0xFFFF_FFFFu64
+    }
+    if op != 1u64 || arg == 0u64 {
+        return 0u64
+    }
+    let ctx = std.hot.box_take<port.hot_plugins.paint.TickCtx>(arg)
+    paint(mut ctx, st)
+    std.hot.box_put<port.hot_plugins.paint.TickCtx>(arg, move ctx)
+    0u64
+}
+
+/// Applies one packed hot-tier key to the workspace model. Returns
+/// true when the chord belongs to herdr (the key is consumed).
+priv fn handle_key(mut st: port.herdr.HerdrState, packed: u32) -> bool {
+    if (packed & PACK_ALT) == 0u32 || (packed & PACK_CTRL) != 0u32 {
+        return false
+    }
+    let named = packed & PACK_NAMED != 0u32
+    if named {
+        let id = packed & 0x1FFFFFu32
+        let n = st.win_counts[st.active_ws]
+        if id == NAMED_RIGHT {
+            if st.active_win[st.active_ws] + 1u64 < n {
+                st.active_win[st.active_ws] = st.active_win[st.active_ws] + 1u64
+            }
+            return true
+        }
+        if id == NAMED_LEFT {
+            if st.active_win[st.active_ws] > 0u64 {
+                st.active_win[st.active_ws] = st.active_win[st.active_ws] - 1u64
+            }
+            return true
+        }
+        return false
+    }
+    let c = packed & 0x1FFFFFu32
+    if c >= 65u32 && c <= 90u32 {
+        c = c + 32u32
+    }
+    if c >= 49u32 && c <= 57u32 {
+        let idx = (c - 49u32).to_u64()
+        if idx < st.ws_count {
+            st.active_ws = idx
+        }
+        return true
+    }
+    if c == 110u32 {
+        if st.ws_count < MAX_WS {
+            st.win_counts[st.ws_count] = 1u64
+            st.active_win[st.ws_count] = 0u64
+            st.ws_count = st.ws_count + 1u64
+            st.active_ws = st.ws_count - 1u64
+        }
+        return true
+    }
+    if c == 116u32 {
+        let n = st.win_counts[st.active_ws]
+        if n < MAX_WIN {
+            st.win_counts[st.active_ws] = n + 1u64
+            st.active_win[st.active_ws] = n
+        }
+        return true
+    }
+    if c == 119u32 {
+        let n = st.win_counts[st.active_ws]
+        if n > 1u64 {
+            st.win_counts[st.active_ws] = n - 1u64
+            if st.active_win[st.active_ws] >= n - 1u64 {
+                st.active_win[st.active_ws] = n - 2u64
+            }
+        }
+        return true
+    }
+    if c == 104u32 {
+        if st.active_win[st.active_ws] > 0u64 {
+            st.active_win[st.active_ws] = st.active_win[st.active_ws] - 1u64
+        }
+        return true
+    }
+    if c == 108u32 {
+        let n = st.win_counts[st.active_ws]
+        if st.active_win[st.active_ws] + 1u64 < n {
+            st.active_win[st.active_ws] = st.active_win[st.active_ws] + 1u64
+        }
+        return true
+    }
+    false
+}
+
+/// Pushes this frame's chrome (sidebar + tab bar) into the paint box.
+priv fn paint(mut ctx: port.hot_plugins.paint.TickCtx, st: port.herdr.HerdrState) {
+    let info = ctx.info
+    let cell_w = if info.cell_width > 0.0 { info.cell_width } else { 8.6 }
+    let cell_h = if info.cell_height > 0.0 { info.cell_height } else { 21.0 }
+    let cols = info.cols
+    let rows = info.rows
+    let sidebar_cells: f32 = 12.0
+    if cols >= 100u64 {
+        sidebar_cells = 24.0
+    } else if cols >= 60u64 {
+        sidebar_cells = 18.0
+    }
+    let sidebar_w = sidebar_cells * cell_w
+    let cap_w = cols.to_f32() * cell_w * 0.35
+    if sidebar_w > cap_w {
+        sidebar_w = cap_w
+    }
+    let grid_w = cols.to_f32() * cell_w
+    let grid_h = rows.to_f32() * cell_h
+    // Sidebar panel + right border.
+    ctx.cmds.push(port.hot_plugins.paint.PaintCmd.Rect {
+        x: 0.0, y: 0.0, w: sidebar_w, h: grid_h, color: COLOR_PANEL,
+    })
+    ctx.cmds.push(port.hot_plugins.paint.PaintCmd.Rect {
+        x: sidebar_w - 2.0, y: 0.0, w: 2.0, h: grid_h, color: COLOR_LINE,
+    })
+    ctx.cmds.push(port.hot_plugins.paint.PaintCmd.Text {
+        x: 8.0, y: 2.0, text: "PORT", color: COLOR_TEXT,
+    })
+    ctx.cmds.push(port.hot_plugins.paint.PaintCmd.Text {
+        x: 8.0, y: cell_h + 2.0, text: "ESPACIOS", color: COLOR_DIM,
+    })
+    // Workspace slots.
+    for i in 0..st.ws_count {
+        let slot_y = (2.0 + i.to_f32() * 3.0) * cell_h
+        let active = i == st.active_ws
+        ctx.cmds.push(port.hot_plugins.paint.PaintCmd.Rect {
+            x: 6.0, y: slot_y, w: sidebar_w - 12.0, h: 2.0 * cell_h,
+            color: if active { COLOR_SLOT_ACTIVE } else { COLOR_SLOT },
+        })
+        if active {
+            ctx.cmds.push(port.hot_plugins.paint.PaintCmd.Rect {
+                x: 0.0, y: slot_y, w: 3.0, h: 2.0 * cell_h, color: COLOR_ACCENT,
+            })
+        }
+        let label = "espacio "
+        label.push_u64(i + 1u64)
+        label.push(" · ")
+        label.push_u64(st.win_counts[i])
+        label.push(" v")
+        ctx.cmds.push(port.hot_plugins.paint.PaintCmd.Text {
+            x: 12.0, y: slot_y + cell_h * 0.5, text: label,
+            color: if active { COLOR_TEXT } else { COLOR_DIM },
+        })
+    }
+    // Top window tab bar (right of the sidebar).
+    ctx.cmds.push(port.hot_plugins.paint.PaintCmd.Rect {
+        x: sidebar_w, y: 0.0, w: grid_w - sidebar_w, h: cell_h, color: COLOR_TAB_BG,
+    })
+    let n = st.win_counts[st.active_ws]
+    let act = st.active_win[st.active_ws]
+    let tab_w = 18.0 * cell_w
+    for j in 0..n {
+        let tab_x = sidebar_w + 4.0 + j.to_f32() * (tab_w + 4.0)
+        let active_tab = j == act
+        ctx.cmds.push(port.hot_plugins.paint.PaintCmd.Rect {
+            x: tab_x, y: 3.0, w: tab_w, h: cell_h - 6.0,
+            color: if active_tab { COLOR_TAB_ACTIVE } else { COLOR_SLOT },
+        })
+        let label = "ventana "
+        label.push_u64(j + 1u64)
+        ctx.cmds.push(port.hot_plugins.paint.PaintCmd.Text {
+            x: tab_x + 8.0, y: 2.0, text: label,
+            color: if active_tab { COLOR_TEXT } else { COLOR_DIM },
+        })
+        if active_tab {
+            ctx.cmds.push(port.hot_plugins.paint.PaintCmd.Rect {
+                x: tab_x, y: cell_h - 2.0, w: tab_w, h: 2.0, color: COLOR_ACCENT,
+            })
+        }
+    }
+}

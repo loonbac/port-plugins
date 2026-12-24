@@ -1,0 +1,80 @@
+//! Test driver copied over the demo host by test.sh: publishes a
+//! FrameInfo (100x40, 10x20 cells) into a paint box like the window
+//! does, ticks the plugin and drains the layer, then drives the key
+//! hook (Alt+N new workspace, Alt+T new window, Alt+2 switch, plain
+//! key pass) checking command counts and the consume decision.
+//! Layout with 10x20 cells: sidebar 24 cells = 240pt wide.
+//! Exits 0 only when every count and decision matches exactly.
+
+namespace port.hot_plugins.host
+
+priv fn drain(paint_box: u64) -> (u64, u32) {
+    let ctx = std.hot.box_take<port.hot_plugins.paint.TickCtx>(paint_box)
+    let n = ctx.cmds.len()
+    let first_w = 0u32
+    if n >= 1u64 {
+        match ctx.cmds[0] {
+            .Rect { w, .. } => first_w = w.to_u32(),
+            .Text { .. } => {},
+        }
+    }
+    ctx.cmds = []
+    std.hot.box_put<port.hot_plugins.paint.TickCtx>(paint_box, move ctx)
+    (n, first_w)
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio } {
+    provide { std.Unsafe } {
+        provide { port.hot_plugins.loader.Dl } {
+            provide { std.mem.Arena } {
+                let args = std.os.args()
+                if args.len() < 1u64 { return 2u8 }
+                let loaded = port.hot_plugins.loader.LoadedPlugin.load(args[0].clone())
+                let .Some(p) = loaded else { return 3u8 }
+                let _ = p.start()
+                let empty: Vec<port.hot_plugins.paint.PaintCmd> = []
+                let info = port.hot_plugins.paint.FrameInfo {
+                    cols: 100u64, rows: 40u64,
+                    cursor_row: 0u64, cursor_col: 0u64,
+                    cursor_visible: true, display_offset: 0u64,
+                    cell_width: 10.0, cell_height: 20.0,
+                }
+                let ctx0 = port.hot_plugins.paint.TickCtx { cmds: empty, info: info, hide_cursor: false }
+                let paint_box = std.hot.box_new<port.hot_plugins.paint.TickCtx>(move ctx0)
+                let alt = 1u64 << 25u64
+                let _ = p.call_hook(1u64, paint_box)
+                let t1 = drain(paint_box)
+                let dec_n = p.call_hook(2u64, alt | 110u64)
+                let _ = p.call_hook(1u64, paint_box)
+                let after_n = drain(paint_box)
+                let _dec_t = p.call_hook(2u64, alt | 116u64)
+                let _ = p.call_hook(1u64, paint_box)
+                let after_t = drain(paint_box)
+                let _dec_2 = p.call_hook(2u64, alt | 50u64)
+                let _ = p.call_hook(1u64, paint_box)
+                let after_2 = drain(paint_box)
+                let dec_x = p.call_hook(2u64, 120u64)
+                let out = "t1="
+                out.push_u64(t1.0)
+                out.push(" w0=")
+                out.push_u64(t1.1.to_u64())
+                out.push(" n=")
+                out.push_u64(after_n.0)
+                out.push(" t=")
+                out.push_u64(after_t.0)
+                out.push(" s2=")
+                out.push_u64(after_2.0)
+                out.push(" dn=")
+                out.push_u64((dec_n >> 32u64) & 0xFFFF_FFFFu64)
+                out.push(" dx=")
+                out.push_u64((dec_x >> 32u64) & 0xFFFF_FFFFu64)
+                out.push("\n")
+                std.sys.Stdio.write_out(std.bytes.of_str(out).view_of()) ?? return 5u8
+                let dn = (dec_n >> 32u64) & 0xFFFF_FFFFu64
+                let dx = (dec_x >> 32u64) & 0xFFFF_FFFFu64
+                let ok = t1.0 == 13u64 && t1.1 == 240u32 && after_n.0 == 15u64 && after_t.0 == 17u64 && after_2.0 == 15u64 && dn == 1u64 && dx == 0u64
+                if ok { 0u8 } else { 1u8 }
+            }
+        }
+    }
+}
