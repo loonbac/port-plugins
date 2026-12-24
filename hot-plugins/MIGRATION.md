@@ -69,15 +69,13 @@ reporta acá y en el cierre, no se parchea.
   forma y supresión del cursor nativo (el plugin usa blanco fijo y
   forma Block siempre). Nota de layout: como la caja es nominal, cada
   cambio de layout de `TickCtx`/`FrameInfo` exige re-vendored +
-  rebuild + redeploy sincronizados con el bump. Observación de fila
-  (fix Y del plugin): el animador ya no interpola Y (salta de fila
-  directa, solo anima X); aun así, con el prompt vacío al fondo, la
-  fila publicada es la última con contenido y el cursor nativo queda
-  una fila debajo, fuera del alto del stack de pintura (`rows.len()`
-  excluye esa fila vacía final): ahí el bloque no puede pintarse con
-  ninguna fórmula. A mitad de pantalla la alineación es exacta.
-  Semántica de `cursor_row`/clip a revisar del lado host si se quiere
-  cubrir el prompt al fondo.
+  rebuild + redeploy sincronizados con el bump. Fila del prompt al
+  fondo (medido por el host, L105): con pantalla llena, la fila
+  publicada coincide con la celda del cursor nativo (offset 0 al
+  fondo; cruda y corregida son la misma). Lo desplazado que se veía
+  en capturas durante el tecleo era la animación X en curso más los
+  saltos de fila del redraw de fish a mitad de frame; con el fix de
+  Y-snap (solo X anima) la fila del bloque es siempre la nativa.
 - **G2 — Notificaciones de sesión cableadas.** Frame/cwd/app/agent/resize
   hacia los hooks de espacio, en la ventana. Desbloquea: port-mobile, herdr.
 - **G3 — Ops hot más allá de key/tick.** Un protocolo de ops estable para
