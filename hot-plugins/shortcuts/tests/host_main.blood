@@ -1,0 +1,35 @@
+//! Test driver copied over the demo host by test.sh: loads the plugin
+//! image from argv[0], installs it, and checks the hot key protocol —
+//! a bound chord answers consume, an unbound key answers pass, tick
+//! answers 0. Exits 0 only when every answer matches exactly.
+
+namespace port.hot_plugins.host
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio } {
+    provide { std.Unsafe } {
+        provide { port.hot_plugins.loader.Dl } {
+            provide { std.mem.Arena } {
+                let args = std.os.args()
+                if args.len() < 1u64 { return 2u8 }
+                let packed_bound = (1u64 << 24u64) | (1u64 << 26u64) | 107u64
+                let packed_plain_x = 120u64
+                let loaded = port.hot_plugins.loader.LoadedPlugin.load(args[0].clone())
+                let .Some(p) = loaded else { return 3u8 }
+                let _ = p.start()
+                let key_hit = p.call_hook(2u64, packed_bound)
+                let key_miss = p.call_hook(2u64, packed_plain_x)
+                let tick = p.call_hook(1u64, 0u64)
+                let out = "key_hit="
+                out.push_u64(key_hit)
+                out.push(" key_miss=")
+                out.push_u64(key_miss)
+                out.push(" tick=")
+                out.push_u64(tick)
+                out.push("\n")
+                std.sys.Stdio.write_out(std.bytes.of_str(out).view_of()) ?? return 5u8
+                let expect_hit = (1u64 << 32u64) | packed_bound
+                if key_hit == expect_hit && key_miss == packed_plain_x && tick == 0u64 { 0u8 } else { 1u8 }
+            }
+        }
+    }
+}
