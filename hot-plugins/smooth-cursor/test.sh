@@ -11,6 +11,11 @@ work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 cp -r "$port_repo/blood/hot-plugins" "$work/hostsrc"
 cp "$here/tests/host_main.blood" "$work/hostsrc/src/host.blood"
+# Layout drift guard: vendored paint.blood body must match the host source.
+if ! diff <(tail -n +6 "$here/src/paint.blood") "$work/hostsrc/src/paint.blood" >/dev/null; then
+    echo "paint.blood vendored diverges from the host copy; re-vendor and rebuild" >&2
+    exit 1
+fi
 export PATH="$HOME/.local/blood:$PATH"
 export BLOOD_CC="$(command -v clang)"
 "$here/build.sh" "$work/plug" >/dev/null
