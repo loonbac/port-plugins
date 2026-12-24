@@ -130,6 +130,12 @@ pub fn plugin_hook(state: u64, op: u64, arg: u64) -> u64 {
     }
     if st.has_prev && st.has_cur && (st.prev_col != st.cur_col || st.prev_row != st.cur_row) {
         let raw = st.ticks_since_change.to_f32() * TICK_MS / DURATION_MS
+        if raw >= 1.0 {
+            // Animation finished: collapse prev onto cur so no later
+            // tick can repaint the trail from a stale start cell.
+            st.prev_col = st.cur_col
+            st.prev_row = st.cur_row
+        }
         if raw < 1.0 {
             let eased = ease_out_cubic(raw)
             let mid_col = lerp(st.prev_col, st.cur_col, eased)
