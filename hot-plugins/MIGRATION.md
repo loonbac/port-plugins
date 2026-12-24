@@ -48,9 +48,15 @@ reporta acá y en el cierre, no se parchea.
 
 ## Gaps del host pedidos (orden de trabajo: reportar, no parchear)
 
-- **G1 — Overlay cableado desde draw.** Invocar `PluginRegistry.overlay`
-  (y un canal para que un hot dylib devuelva primitivas) al dibujar.
-  Desbloquea: smooth-cursor, el diálogo de close-guard, el chrome de herdr.
+- **G1 — Superficie genérica de pintura para el tier hot (reformulado
+  por decisión del responsable, Log L100 del repo port).** El host no va
+  a dar soporte por-feature (nada de cablear «overlay» como hook del
+  draw): el camino es una superficie mínima y genérica expuesta al tier
+  hot —contexto de frame + primitivas de pintura crudas vía servicios—
+  para que cada plugin dibuje y decida por su cuenta desde su tick,
+  parcheando/inyectando desde su código ya cargado. Hasta que esa
+  superficie exista, smooth-cursor/herdr siguen bloqueados; shortcuts no
+  cambia (key/tick alcanzan).
 - **G2 — Notificaciones de sesión cableadas.** Frame/cwd/app/agent/resize
   hacia los hooks de espacio, en la ventana. Desbloquea: port-mobile, herdr.
 - **G3 — Ops hot más allá de key/tick.** Un protocolo de ops estable para
