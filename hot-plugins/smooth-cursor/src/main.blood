@@ -7,14 +7,17 @@
 //!
 //! Animator (faithful to the Rust `anim.rs`, with one deliberate
 //! deviation): previous/current target cells, `ease_out_cubic` over
-//! 120 ms (8 ticks at the ~16 ms tick cadence), a trail rect from the
-//! previous center to the animated center with opacity
-//! `(1 - raw) * 0.30`, then the animated cursor rect; nothing is
-//! pushed once raw >= 1. The row is NEVER interpolated: on a row
-//! change the previous row snaps to the new row (`prev_row = cur_row`)
-//! and only X animates, because shells like fish repaint the prompt
-//! on every keystroke and a vertically lagging block reads as
-//! misaligned against the native cursor. Shapes (Beam/Underline) and
+//! 120 ms (8 ticks at the ~16 ms tick cadence), a thin trail LINE
+//! from the previous center to the animated cursor center with
+//! opacity `(1 - raw) * 0.30`, then the animated cursor cell; nothing
+//! is pushed once raw >= 1. The cursor BLOCK never interpolates Y
+//! (its row is always the current row, because shells like fish
+//! repaint the prompt on every keystroke and a vertically lagging
+//! block reads as misaligned against the native cursor), but the
+//! trail's Y interpolates between the previous and current centers,
+//! so continuous movement across rows (backspace deletion wrapping
+//! up lines) sweeps as one thin line instead of jumping full-cell
+//! blocks row by row. Shapes (Beam/Underline) and
 //! the host cursor color do not port: `FrameInfo` carries neither, so
 //! the cursor always paints as a full block in `CURSOR_RGB`.
 //!
@@ -115,9 +118,7 @@ pub fn plugin_hook(state: u64, op: u64, arg: u64) -> u64 {
         st.ticks_since_change = 0u64
     } else if !st.has_last || tcol != st.last_col || trow != st.last_row {
         st.prev_col = st.cur_col
-        // Row snaps: never animate Y (see header). The trail stays
-        // horizontal on the new row.
-        st.prev_row = trow.to_f32()
+        st.prev_row = st.cur_row
         st.has_prev = true
         st.cur_col = tcol.to_f32()
         st.cur_row = trow.to_f32()
@@ -140,16 +141,21 @@ pub fn plugin_hook(state: u64, op: u64, arg: u64) -> u64 {
             let eased = ease_out_cubic(raw)
             let mid_col = lerp(st.prev_col, st.cur_col, eased)
             let mid_row = st.cur_row
-            let pcx = st.prev_col + 0.5
-            let pcy = st.prev_row + 0.5
-            let mcx = mid_col + 0.5
-            let mcy = mid_row + 0.5
+            let pcx_pt = (st.prev_col + 0.5) * cell_w
+            let mcx_pt = (mid_col + 0.5) * cell_w
+            let pcy_pt = (st.prev_row + 0.5) * cell_h
+            let mcy_pt = (mid_row + 0.5) * cell_h
+            let thick = if cell_h * 0.1 > 1.0 { cell_h * 0.1 } else { 1.0 }
+            let cy_pt = lerp(pcy_pt, mcy_pt, eased)
+            let span_pt = abs_f(mcx_pt - pcx_pt)
+            let trail_x = if span_pt > 0.0 { min_f(pcx_pt, mcx_pt) } else { mcx_pt - thick * 0.5 }
+            let trail_w = if span_pt > 0.0 { span_pt } else { thick }
             let trail_alpha = (((1.0 - raw) * TRAIL_STRENGTH) * 255.0).to_u32()
             ctx.cmds.push(port.hot_plugins.paint.PaintCmd.Rect {
-                x: (min_f(pcx, mcx) - 0.5) * cell_w,
-                y: (min_f(pcy, mcy) - 0.5) * cell_h,
-                w: (abs_f(mcx - pcx) + 1.0) * cell_w,
-                h: (abs_f(mcy - pcy) + 1.0) * cell_h,
+                x: trail_x,
+                y: cy_pt - thick * 0.5,
+                w: trail_w,
+                h: thick,
                 color: pack_color(trail_alpha, CURSOR_RGB),
             })
             ctx.cmds.push(port.hot_plugins.paint.PaintCmd.Rect {
