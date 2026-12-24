@@ -13,9 +13,9 @@
 //! the host cursor color do not port: `FrameInfo` carries neither, so
 //! the cursor always paints as a full block in `CURSOR_RGB`.
 //!
-//! Cell size: `FrameInfo` publishes no metrics, so cell points are the
-//! calibrated constants below (gap G8 in ../MIGRATION.md asks the host
-//! to publish `cell_width`/`cell_height` as generic frame context).
+//! Cell size comes from `FrameInfo.cell_width`/`cell_height` (raw frame
+//! geometry published by the host); the calibrated constants below are
+//! only a fallback when the host publishes 0 (older host).
 
 namespace port.smooth_cursor.main
 
@@ -25,9 +25,9 @@ priv const DURATION_MS: f32 = 120.0
 priv const TICK_MS: f32 = 16.0
 /// Trail opacity at animation start (Rust `trail_strength`).
 priv const TRAIL_STRENGTH: f32 = 0.30
-/// Calibrated cell width in logical points (default font metrics).
+/// Fallback cell width in logical points when the host publishes 0.
 priv const CELL_W: f32 = 8.4
-/// Calibrated cell height in logical points (default font metrics).
+/// Fallback cell height in logical points when the host publishes 0.
 priv const CELL_H: f32 = 16.8
 /// Cursor paint color RGB (no host cursor color is published).
 priv const CURSOR_RGB: u32 = 0xFFFFFFu32
@@ -86,6 +86,8 @@ pub fn plugin_hook(state: u64, op: u64, arg: u64) -> u64 {
         std.hot.box_put<port.hot_plugins.paint.TickCtx>(arg, move ctx)
         return 0u64
     }
+    let cell_w = if info.cell_width > 0.0 { info.cell_width } else { CELL_W }
+    let cell_h = if info.cell_height > 0.0 { info.cell_height } else { CELL_H }
     let tcol = info.cursor_col
     // FrameInfo.cursor_row is absolute (grid line + display_offset);
     // the paint stack origins at display row 0, so subtract the offset.
@@ -131,17 +133,17 @@ pub fn plugin_hook(state: u64, op: u64, arg: u64) -> u64 {
             let mcy = mid_row + 0.5
             let trail_alpha = (((1.0 - raw) * TRAIL_STRENGTH) * 255.0).to_u32()
             ctx.cmds.push(port.hot_plugins.paint.PaintCmd.Rect {
-                x: (min_f(pcx, mcx) - 0.5) * CELL_W,
-                y: (min_f(pcy, mcy) - 0.5) * CELL_H,
-                w: (abs_f(mcx - pcx) + 1.0) * CELL_W,
-                h: (abs_f(mcy - pcy) + 1.0) * CELL_H,
+                x: (min_f(pcx, mcx) - 0.5) * cell_w,
+                y: (min_f(pcy, mcy) - 0.5) * cell_h,
+                w: (abs_f(mcx - pcx) + 1.0) * cell_w,
+                h: (abs_f(mcy - pcy) + 1.0) * cell_h,
                 color: pack_color(trail_alpha, CURSOR_RGB),
             })
             ctx.cmds.push(port.hot_plugins.paint.PaintCmd.Rect {
-                x: mid_col * CELL_W,
-                y: mid_row * CELL_H,
-                w: CELL_W,
-                h: CELL_H,
+                x: mid_col * cell_w,
+                y: mid_row * cell_h,
+                w: cell_w,
+                h: cell_h,
                 color: pack_color(255u32, CURSOR_RGB),
             })
         }

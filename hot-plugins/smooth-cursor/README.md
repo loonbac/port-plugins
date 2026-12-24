@@ -23,8 +23,7 @@ texto. Sin soporte por-feature en el host. Ver `../MIGRATION.md`.
 - Animador fiel al Rust (`anim.rs`): 120 ms, `ease_out_cubic`, estela
   con opacidad `(1-raw)*0.30`. El tiempo se aproxima por ticks (16 ms).
 - No portan: formas Beam/Underline ni el color del cursor del host
-  (`FrameInfo` no los publica) y no hay supresión del cursor nativo —
-  gap G8 en `../MIGRATION.md`, que también pide `cell_width`/
-  `cell_height` en `FrameInfo`: hoy son constantes calibradas
-  (`CELL_W`/`CELL_H` en `src/main.blood`), válidas para la métrica por
-  defecto y no para otros tamaños de fuente.
+  (`FrameInfo` no los publica) y no hay supresión del cursor nativo.
+  La celda sale de `FrameInfo.cell_width/cell_height` (host db808a5);
+  las constantes `CELL_W`/`CELL_H` quedan solo como fallback si el
+  host publica 0.

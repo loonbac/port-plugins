@@ -60,16 +60,16 @@ reporta acá y en el cierre, no se parchea.
   verificado en vivo contra dev ebd430f: con `opacity = 0.5` el píxel
   de fondo captura alpha 0.502 en el buffer. El plugin no requirió
   cambios, como se anticipó.
-- **G8 — FrameInfo sin métricas (aceptado por filosofía del host).**
-  Decisión del responsable (port L103): `FrameInfo` no crece con campos
-  por-plugin; los campos `cell_size`/`cursor_color`/`shape` agregados y
-  revertidos (f16dcbb) rompieron el dylib desplegado por `hot_check`.
-  El layout quedó el original L102 y la copia vendored volvió a ser
-  compatible sin redeploy (verificado en vivo, sin trap). El plugin
-  deriva lo que necesita calibrando desde su código (celda 8.4×16.8
-  constante, color blanco fijo, sin supresión del cursor nativo).
-  `cursor_row` absoluto (+`display_offset`) ya está documentado en
-  `paint.blood` del host.
+- **G8 — Métricas de celda: RESUELTO del lado host** (port d773537,
+  L104): `FrameInfo` publica `cell_width`/`cell_height` como campos
+  append (geometría cruda del frame, misma categoría que cols/rows).
+  El plugin re-vendoreó `paint.blood`, usa esas métricas con fallback
+  a constantes si vienen en 0, y fue redesplegado antes del bump del
+  binario del sistema. Fuera sigue, por filosofía: color del cursor,
+  forma y supresión del cursor nativo (el plugin usa blanco fijo y
+  forma Block siempre). Nota de layout: como la caja es nominal, cada
+  cambio de layout de `TickCtx`/`FrameInfo` exige re-vendored +
+  rebuild + redeploy sincronizados con el bump.
 - **G2 — Notificaciones de sesión cableadas.** Frame/cwd/app/agent/resize
   hacia los hooks de espacio, en la ventana. Desbloquea: port-mobile, herdr.
 - **G3 — Ops hot más allá de key/tick.** Un protocolo de ops estable para

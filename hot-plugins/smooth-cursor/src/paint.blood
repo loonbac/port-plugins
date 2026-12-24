@@ -1,4 +1,4 @@
-//! VENDORED VERBATIM from port/blood/hot-plugins/src/paint.blood (master c3938b1):
+//! VENDORED VERBATIM from port/blood/hot-plugins/src/paint.blood (master db808a5):
 //! the tick paint box is typed nominally as port.hot_plugins.paint.TickCtx, so the
 //! plugin must define the identical type under the identical namespace (a mirror
 //! type under another namespace traps in std.hot.hot_check). Re-copy when the host
@@ -27,6 +27,11 @@ pub enum PaintCmd {
 /// Frame context the host publishes into a hot box before each tick so
 /// plugins can position their drawings without host feature code.
 /// `cursor_visible` is false when there is no visible cursor cell.
+/// `cursor_row` is ABSOLUTE (viewport row + display_offset): subtract
+/// `display_offset` to paint at viewport coordinates.
+/// `cell_width`/`cell_height` are the measured logical cell size.
+/// Fields only ever append (deployed plugins vendor this file
+/// textually and must re-vendor + rebuild when it changes).
 pub struct FrameInfo {
     pub cols: u64
     pub rows: u64
@@ -34,6 +39,9 @@ pub struct FrameInfo {
     pub cursor_col: u64
     pub cursor_visible: bool
     pub display_offset: u64
+    // Logical cell size in points (raw frame geometry, like cols/rows).
+    pub cell_width: f32
+    pub cell_height: f32
 }
 
 /// Per-tick context shared through ONE hot box (the tick `arg`): the
