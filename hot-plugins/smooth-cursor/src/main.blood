@@ -5,11 +5,16 @@
 //! `TickCtx`, reads `FrameInfo` (cursor cell), advances its animator
 //! and pushes `PaintCmd`s; the window drains them after its text layer.
 //!
-//! Animator (faithful to the Rust `anim.rs`): previous/current target
-//! cells, `ease_out_cubic` over 120 ms (8 ticks at the ~16 ms tick
-//! cadence), a trail rect from the previous center to the animated
-//! center with opacity `(1 - raw) * 0.30`, then the animated cursor
-//! rect; nothing is pushed once raw >= 1. Shapes (Beam/Underline) and
+//! Animator (faithful to the Rust `anim.rs`, with one deliberate
+//! deviation): previous/current target cells, `ease_out_cubic` over
+//! 120 ms (8 ticks at the ~16 ms tick cadence), a trail rect from the
+//! previous center to the animated center with opacity
+//! `(1 - raw) * 0.30`, then the animated cursor rect; nothing is
+//! pushed once raw >= 1. The row is NEVER interpolated: on a row
+//! change the previous row snaps to the new row (`prev_row = cur_row`)
+//! and only X animates, because shells like fish repaint the prompt
+//! on every keystroke and a vertically lagging block reads as
+//! misaligned against the native cursor. Shapes (Beam/Underline) and
 //! the host cursor color do not port: `FrameInfo` carries neither, so
 //! the cursor always paints as a full block in `CURSOR_RGB`.
 //!
@@ -110,7 +115,9 @@ pub fn plugin_hook(state: u64, op: u64, arg: u64) -> u64 {
         st.ticks_since_change = 0u64
     } else if !st.has_last || tcol != st.last_col || trow != st.last_row {
         st.prev_col = st.cur_col
-        st.prev_row = st.cur_row
+        // Row snaps: never animate Y (see header). The trail stays
+        // horizontal on the new row.
+        st.prev_row = trow.to_f32()
         st.has_prev = true
         st.cur_col = tcol.to_f32()
         st.cur_row = trow.to_f32()
@@ -126,7 +133,7 @@ pub fn plugin_hook(state: u64, op: u64, arg: u64) -> u64 {
         if raw < 1.0 {
             let eased = ease_out_cubic(raw)
             let mid_col = lerp(st.prev_col, st.cur_col, eased)
-            let mid_row = lerp(st.prev_row, st.cur_row, eased)
+            let mid_row = st.cur_row
             let pcx = st.prev_col + 0.5
             let pcy = st.prev_row + 0.5
             let mcx = mid_col + 0.5
