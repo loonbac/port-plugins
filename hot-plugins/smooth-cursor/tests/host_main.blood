@@ -1,0 +1,52 @@
+//! Test driver copied over the demo host by test.sh: publishes
+//! `FrameInfo` into a paint box like the window does, ticks the plugin
+//! (op 1, arg = paint box), drains the commands like draw does, and
+//! checks the animator contract: first cursor appearance pushes
+//! nothing; a jump to a new cell pushes trail + animated cursor.
+//! Exits 0 only when both counts match exactly.
+
+namespace port.hot_plugins.host
+
+priv fn drain_count(paint_box: u64) -> u64 {
+    let ctx = std.hot.box_take<port.hot_plugins.paint.TickCtx>(paint_box)
+    let n = ctx.cmds.len()
+    ctx.cmds = []
+    std.hot.box_put<port.hot_plugins.paint.TickCtx>(paint_box, move ctx)
+    n
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio } {
+    provide { std.Unsafe } {
+        provide { port.hot_plugins.loader.Dl } {
+            provide { std.mem.Arena } {
+                let args = std.os.args()
+                if args.len() < 1u64 { return 2u8 }
+                let loaded = port.hot_plugins.loader.LoadedPlugin.load(args[0].clone())
+                let .Some(p) = loaded else { return 3u8 }
+                let _ = p.start()
+                let empty: Vec<port.hot_plugins.paint.PaintCmd> = []
+                let info = port.hot_plugins.paint.FrameInfo {
+                    cols: 80u64, rows: 24u64,
+                    cursor_row: 5u64, cursor_col: 10u64,
+                    cursor_visible: true, display_offset: 0u64,
+                }
+                let ctx0 = port.hot_plugins.paint.TickCtx { cmds: empty, info: info }
+                let paint_box = std.hot.box_new<port.hot_plugins.paint.TickCtx>(move ctx0)
+                let _ = p.call_hook(1u64, paint_box)
+                let first = drain_count(paint_box)
+                let ctx = std.hot.box_take<port.hot_plugins.paint.TickCtx>(paint_box)
+                ctx.info.cursor_col = 20u64
+                std.hot.box_put<port.hot_plugins.paint.TickCtx>(paint_box, move ctx)
+                let _ = p.call_hook(1u64, paint_box)
+                let second = drain_count(paint_box)
+                let out = "first="
+                out.push_u64(first)
+                out.push(" second=")
+                out.push_u64(second)
+                out.push("\n")
+                std.sys.Stdio.write_out(std.bytes.of_str(out).view_of()) ?? return 5u8
+                if first == 0u64 && second == 2u64 { 0u8 } else { 1u8 }
+            }
+        }
+    }
+}

@@ -1,0 +1,151 @@
+//! `smooth-cursor` as a Blood hot dylib: the Rust plugin
+//! (branch `feat/smooth-cursor-plugin-clean`, `anim.rs`) ported to the
+//! generic paint surface. The host has no per-feature overlay hook: on
+//! tick (op 1) the `arg` is the paint-box handle; the plugin takes the
+//! `TickCtx`, reads `FrameInfo` (cursor cell), advances its animator
+//! and pushes `PaintCmd`s; the window drains them after its text layer.
+//!
+//! Animator (faithful to the Rust `anim.rs`): previous/current target
+//! cells, `ease_out_cubic` over 120 ms (8 ticks at the ~16 ms tick
+//! cadence), a trail rect from the previous center to the animated
+//! center with opacity `(1 - raw) * 0.30`, then the animated cursor
+//! rect; nothing is pushed once raw >= 1. Shapes (Beam/Underline) and
+//! the host cursor color do not port: `FrameInfo` carries neither, so
+//! the cursor always paints as a full block in `CURSOR_RGB`.
+//!
+//! Cell size: `FrameInfo` publishes no metrics, so cell points are the
+//! calibrated constants below (gap G8 in ../MIGRATION.md asks the host
+//! to publish `cell_width`/`cell_height` as generic frame context).
+
+namespace port.smooth_cursor.main
+
+/// Animation duration in milliseconds (Rust `Tuning::default`).
+priv const DURATION_MS: f32 = 120.0
+/// Tick cadence the host housekeeping loop runs at, in milliseconds.
+priv const TICK_MS: f32 = 16.0
+/// Trail opacity at animation start (Rust `trail_strength`).
+priv const TRAIL_STRENGTH: f32 = 0.30
+/// Calibrated cell width in logical points (default font metrics).
+priv const CELL_W: f32 = 8.4
+/// Calibrated cell height in logical points (default font metrics).
+priv const CELL_H: f32 = 16.8
+/// Cursor paint color RGB (no host cursor color is published).
+priv const CURSOR_RGB: u32 = 0xFFFFFFu32
+
+priv fn ease_out_cubic(t: f32) -> f32 {
+    let t = if t < 0.0 { 0.0 } else if t > 1.0 { 1.0 } else { t }
+    let u = 1.0 - t
+    1.0 - u * u * u
+}
+
+priv fn lerp(a: f32, b: f32, t: f32) -> f32 {
+    a + (b - a) * t
+}
+
+priv fn abs_f(v: f32) -> f32 {
+    if v < 0.0 { -v } else { v }
+}
+
+priv fn min_f(a: f32, b: f32) -> f32 {
+    if a < b { a } else { b }
+}
+
+priv fn pack_color(alpha: u32, rgb: u32) -> u32 {
+    alpha * 16777216u32 + rgb
+}
+
+/// Entry point resolved by the host with `dlsym("plugin_hook")`.
+@export("plugin_hook")
+pub fn plugin_hook(state: u64, op: u64, arg: u64) -> u64 {
+    if op == 0u64 {
+        let st = port.smooth_cursor.SmoothState {
+            calls: 0u64,
+            has_prev: false, prev_col: 0.0, prev_row: 0.0,
+            has_cur: false, cur_col: 0.0, cur_row: 0.0,
+            last_col: 0u64, last_row: 0u64, has_last: false,
+            ticks_since_change: 0u64,
+        }
+        return std.hot.box_new<port.smooth_cursor.SmoothState>(move st)
+    }
+    let st: port.smooth_cursor.SmoothState = std.hot.box_take<port.smooth_cursor.SmoothState>(state)
+    defer std.hot.box_put<port.smooth_cursor.SmoothState>(state, move st)
+    st.calls = st.calls + 1u64
+    if op != 1u64 {
+        // Key (op 2) and anything else: pass, decide nothing.
+        return arg & 0xFFFF_FFFFu64
+    }
+    if arg == 0u64 {
+        return 0u64
+    }
+    let ctx = std.hot.box_take<port.hot_plugins.paint.TickCtx>(arg)
+    let info = ctx.info
+    if !info.cursor_visible {
+        st.has_prev = false
+        st.has_cur = false
+        st.has_last = false
+        std.hot.box_put<port.hot_plugins.paint.TickCtx>(arg, move ctx)
+        return 0u64
+    }
+    let tcol = info.cursor_col
+    // FrameInfo.cursor_row is absolute (grid line + display_offset);
+    // the paint stack origins at display row 0, so subtract the offset.
+    let trow = if info.cursor_row >= info.display_offset {
+        info.cursor_row - info.display_offset
+    } else {
+        info.cursor_row
+    }
+    if !st.has_cur {
+        // First appearance does not animate (Rust animator).
+        st.prev_col = tcol.to_f32()
+        st.prev_row = trow.to_f32()
+        st.has_prev = true
+        st.cur_col = tcol.to_f32()
+        st.cur_row = trow.to_f32()
+        st.has_cur = true
+        st.last_col = tcol
+        st.last_row = trow
+        st.has_last = true
+        st.ticks_since_change = 0u64
+    } else if !st.has_last || tcol != st.last_col || trow != st.last_row {
+        st.prev_col = st.cur_col
+        st.prev_row = st.cur_row
+        st.has_prev = true
+        st.cur_col = tcol.to_f32()
+        st.cur_row = trow.to_f32()
+        st.last_col = tcol
+        st.last_row = trow
+        st.has_last = true
+        st.ticks_since_change = 0u64
+    } else {
+        st.ticks_since_change = st.ticks_since_change + 1u64
+    }
+    if st.has_prev && st.has_cur && (st.prev_col != st.cur_col || st.prev_row != st.cur_row) {
+        let raw = st.ticks_since_change.to_f32() * TICK_MS / DURATION_MS
+        if raw < 1.0 {
+            let eased = ease_out_cubic(raw)
+            let mid_col = lerp(st.prev_col, st.cur_col, eased)
+            let mid_row = lerp(st.prev_row, st.cur_row, eased)
+            let pcx = st.prev_col + 0.5
+            let pcy = st.prev_row + 0.5
+            let mcx = mid_col + 0.5
+            let mcy = mid_row + 0.5
+            let trail_alpha = (((1.0 - raw) * TRAIL_STRENGTH) * 255.0).to_u32()
+            ctx.cmds.push(port.hot_plugins.paint.PaintCmd.Rect {
+                x: (min_f(pcx, mcx) - 0.5) * CELL_W,
+                y: (min_f(pcy, mcy) - 0.5) * CELL_H,
+                w: (abs_f(mcx - pcx) + 1.0) * CELL_W,
+                h: (abs_f(mcy - pcy) + 1.0) * CELL_H,
+                color: pack_color(trail_alpha, CURSOR_RGB),
+            })
+            ctx.cmds.push(port.hot_plugins.paint.PaintCmd.Rect {
+                x: mid_col * CELL_W,
+                y: mid_row * CELL_H,
+                w: CELL_W,
+                h: CELL_H,
+                color: pack_color(255u32, CURSOR_RGB),
+            })
+        }
+    }
+    std.hot.box_put<port.hot_plugins.paint.TickCtx>(arg, move ctx)
+    0u64
+}

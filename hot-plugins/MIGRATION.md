@@ -40,23 +40,30 @@ reporta acá y en el cierre, no se parchea.
 | `shortcuts` (in-process, 316 LOC) | **Migrado** (`hot-plugins/shortcuts/`) y desplegado en `~/.local/share/port/hot-plugins/` | Tabla de bindings en código (hoy `ctrl+shift+k`: editar + recompilar + reload por mtime la aplica), consume/pass por op 2, contadores en op 1 y op 2. Verificado con host demo y en ventana (abajo). Callbacks y bindings a servicios de otros plugins: **no portables** (no hay directorio de servicios en el tier hot) — gap G4. |
 | `selection` (in-process, 396 LOC) | **Bloqueado en hot; ya cubierto por el host** | Es un `MouseHook`: decide cuándo un gesto va al programa y cuándo a la selección local. El tier hot no tiene op de mouse. La ventana Blood ya implementa esa política nativamente (`mouse_policy` del registry aplicada por gesto, `main.blood`), así que portar la tabla como dylib hoy sería código muerto. Gap: G3 (op de mouse). |
 | `close-guard` (in-process, 231 LOC) | **Bloqueado en hot** | Es un `LifecycleHook` (`on_close_request`/`on_close_confirmed` + diálogo). El tier hot no tiene op de ciclo de vida y no hay canal de diálogo. El registry Blood sí consulta `close_decision` al cerrar, pero es otro tier, disjunto del hot. Gap: G3 (op close) + G1 (overlay para el diálogo). |
-| `smooth-cursor` (rama `feat/smooth-cursor-plugin-clean`, no en este árbol) | **Bloqueado** | Dibuja quads interpolados vía `OverlayHook`. La ventana declara el overlay diferido a propósito: `PluginRegistry.overlay` todavía no se invoca desde draw (`main.blood`, cabecera). Sin invocación ni canal para devolver quads (la respuesta del hook es un `u64`), la máquina de animación no tiene dónde pintar. Gap: G1. |
-| `herdr` (in-process, ~8.8k LOC Rust+GPUI) | **Bloqueado** | `LayoutHook` devuelve `AnyElement` de GPUI (sidebar/topbar); los slots de elementos están diferidos en la API Blood (`hooks.blood`). Además las notificaciones de sesión (frame/cwd/app/agent) no están cableadas en la ventana. La lógica sin GPUI (presencia, watch, layout_service, panel_socket) es portable en principio, pero sin frames ni layout no hay entrada ni salida: no se portó lógica muerta. Gaps: G1/G2. |
+| `smooth-cursor` (rama `feat/smooth-cursor-plugin-clean`, no en este árbol) | **Migrado** (`hot-plugins/smooth-cursor/`) sobre la superficie genérica de pintura del host (master c3938b1) | En su tick toma la caja `TickCtx` (arg de op 1), lee `FrameInfo.cursor_*`, corre el animador Rust (120 ms, ease-out cúbico, estela 0.30) y pushea Rects que el draw ejecuta tras la capa de texto. Verificado en vivo (estela visible en plena animación con variante de 3000 ms; test determinista first=0/second=2). Limitaciones: forma siempre Block, color blanco fijo, sin supresión del cursor nativo y celda calibrada por constantes — gap G8. `paint.blood` va vendored textual (mismo namespace: un espejo rompe `hot_check`). |
+| `herdr` (in-process, ~8.8k LOC Rust+GPUI) | **Bloqueado** | `LayoutHook` devuelve `AnyElement` de GPUI (sidebar/topbar); los slots de elementos están diferidos en la API Blood (`hooks.blood`). Además las notificaciones de sesión (frame/cwd/app/agent) no están cableadas en la ventana. La lógica sin GPUI (presencia, watch, layout_service, panel_socket) es portable en principio, pero sin frames ni layout no hay entrada ni salida: no se portó lógica muerta. Gap: G2 (la superficie de pintura genérica alcanza como primitiva; falta el contexto de sesión/layout). |
 | `port-mobile` (in-process, ~2.5k LOC, sin GPUI) | **Bloqueado** | Consume `SpaceHook`: frames de sesión, cwd, app, agente. La ventana declara esas notificaciones no cableadas en este slice (`main.blood`, cabecera). Sin frames, sus servidores TCP/HTTP/Unix no tienen qué servir; y desde un `@export` Blood no hay Fs/red salvo servicios extern propios. Gap: G2 (+ G6 si se quiere verificar red desde el hook). Su `index.html` tiene trabajo ajeno sin commitear en esta rama: intacto. |
 | `transparency`, `font`, `font-zoom` (store) | **Sin migración necesaria** | Ya son plugins externos de registry (JSON Lines); la ventana Blood los carga igual y `font-zoom` ya funciona en vivo vía su contribución `appearance`. No son in-process. |
-| `herdr-cli` (store, excluido del workspace) | **Sin migración necesaria** | CLI standalone contra el socket de panel que sirve `herdr`. Host-independiente; bloqueado aguas arriba por `herdr` (G1/G2). |
+| `herdr-cli` (store, excluido del workspace) | **Sin migración necesaria** | CLI standalone contra el socket de panel que sirve `herdr`. Host-independiente; bloqueado aguas arriba por `herdr` (G2). |
 
 ## Gaps del host pedidos (orden de trabajo: reportar, no parchear)
 
-- **G1 — Superficie genérica de pintura para el tier hot (reformulado
-  por decisión del responsable, Log L100 del repo port).** El host no va
-  a dar soporte por-feature (nada de cablear «overlay» como hook del
-  draw): el camino es una superficie mínima y genérica expuesta al tier
-  hot —contexto de frame + primitivas de pintura crudas vía servicios—
-  para que cada plugin dibuje y decida por su cuenta desde su tick,
-  parcheando/inyectando desde su código ya cargado. Hasta que esa
-  superficie exista, smooth-cursor/herdr siguen bloqueados; shortcuts no
-  cambia (key/tick alcanzan).
+- **G1 — Superficie genérica de pintura para el tier hot: RESUELTA**
+  (master c3938b1, Log L100–L101 del repo port). El tick recibe la caja
+  `port.hot_plugins.paint.TickCtx` (cmds + FrameInfo) como arg de op 1;
+  el plugin pushea `PaintCmd`s y el draw los ejecuta tras la capa de
+  texto, antes del menú. Sin soporte por-feature, como se decidió.
+  `smooth-cursor` ya la usa en producción (arriba).
+- **G8 — FrameInfo incompleto para pintar con precisión.** Publicar en
+  `FrameInfo` (contexto genérico, no por-feature): `cell_width`/
+  `cell_height` en puntos lógicos (hoy el plugin usa constantes
+  calibradas 8.4×16.8, válidas solo para la métrica por defecto; con
+  font-zoom la estela se desalinea), el color del cursor (hoy blanco
+  fijo) y, si se quiere paridad con el plugin Rust, una señal para
+  suprimir el cursor nativo mientras el plugin dibuja el suyo. Además,
+  `cursor_row` llega absoluto (incluye `display_offset`): el plugin
+  resta el offset para pintar en filas de pantalla — convendría que el
+  doc de `paint.blood` lo dijera.
 - **G2 — Notificaciones de sesión cableadas.** Frame/cwd/app/agent/resize
   hacia los hooks de espacio, en la ventana. Desbloquea: port-mobile, herdr.
 - **G3 — Ops hot más allá de key/tick.** Un protocolo de ops estable para
