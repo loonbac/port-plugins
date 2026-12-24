@@ -43,7 +43,8 @@ reporta acá y en el cierre, no se parchea.
 | `smooth-cursor` (rama `feat/smooth-cursor-plugin-clean`, no en este árbol) | **Migrado** (`hot-plugins/smooth-cursor/`) sobre la superficie genérica de pintura del host (master c3938b1) | En su tick toma la caja `TickCtx` (arg de op 1), lee `FrameInfo.cursor_*`, corre el animador Rust (120 ms, ease-out cúbico, estela 0.30) y pushea Rects que el draw ejecuta tras la capa de texto. Verificado en vivo (estela visible en plena animación con variante de 3000 ms; test determinista first=0/second=2). Limitaciones: forma siempre Block, color blanco fijo, sin supresión del cursor nativo y celda calibrada por constantes — gap G8. `paint.blood` va vendored textual (mismo namespace: un espejo rompe `hot_check`). |
 | `herdr` (in-process, ~8.8k LOC Rust+GPUI) | **Bloqueado** | `LayoutHook` devuelve `AnyElement` de GPUI (sidebar/topbar); los slots de elementos están diferidos en la API Blood (`hooks.blood`). Además las notificaciones de sesión (frame/cwd/app/agent) no están cableadas en la ventana. La lógica sin GPUI (presencia, watch, layout_service, panel_socket) es portable en principio, pero sin frames ni layout no hay entrada ni salida: no se portó lógica muerta. Gap: G2 (la superficie de pintura genérica alcanza como primitiva; falta el contexto de sesión/layout). |
 | `port-mobile` (in-process, ~2.5k LOC, sin GPUI) | **Bloqueado** | Consume `SpaceHook`: frames de sesión, cwd, app, agente. La ventana declara esas notificaciones no cableadas en este slice (`main.blood`, cabecera). Sin frames, sus servidores TCP/HTTP/Unix no tienen qué servir; y desde un `@export` Blood no hay Fs/red salvo servicios extern propios. Gap: G2 (+ G6 si se quiere verificar red desde el hook). Su `index.html` tiene trabajo ajeno sin commitear en esta rama: intacto. |
-| `transparency`, `font`, `font-zoom` (store) | **Sin migración necesaria** | Ya son plugins externos de registry (JSON Lines); la ventana Blood los carga igual y `font-zoom` ya funciona en vivo vía su contribución `appearance`. No son in-process. |
+| `transparency` (store) | **Sin cambios de plugin; gap de host** | Ya es externo de registry: contribuye `appearance.opacity` y la ventana Blood lo lee y lo aplica al `Style.opacity` raíz. Verificado en vivo A/B contra dev c3938b1 (opacity 0.5: fondo `(13,13,14)` con el proceso corriendo; apagado: `(0,0,0)` sin proceso). Pero la ventana abre `SurfaceMode.Standard`, no alpha-capable en Linux, así que no hay transparencia contra el compositor — gap G9. |
+| `font`, `font-zoom` (store) | **Sin migración necesaria** | Ya son plugins externos de registry (JSON Lines); la ventana Blood los carga igual y `font-zoom` ya funciona en vivo vía su contribución `appearance`. No son in-process. |
 | `herdr-cli` (store, excluido del workspace) | **Sin migración necesaria** | CLI standalone contra el socket de panel que sirve `herdr`. Host-independiente; bloqueado aguas arriba por `herdr` (G2). |
 
 ## Gaps del host pedidos (orden de trabajo: reportar, no parchear)
@@ -54,6 +55,13 @@ reporta acá y en el cierre, no se parchea.
   el plugin pushea `PaintCmd`s y el draw los ejecuta tras la capa de
   texto, antes del menú. Sin soporte por-feature, como se decidió.
   `smooth-cursor` ya la usa en producción (arriba).
+- **G9 — Superficie alpha-capable según la opacidad efectiva.** La
+  ventana abre `SurfaceMode.Standard` y el shell Linux solo habilita
+  transparencia para paneles (`shell_linux.c`): con `opacity < 1` el
+  swapchain sigue opaco y el fondo no deja ver el escritorio. Pedido
+  genérico (no por-feature): si la opacidad efectiva es < 1, abrir la
+  superficie en modo alpha-capable (o un `SurfaceMode` transparente).
+  El plugin no necesita cambios; su contribución ya llega al draw.
 - **G8 — FrameInfo incompleto para pintar con precisión.** Publicar en
   `FrameInfo` (contexto genérico, no por-feature): `cell_width`/
   `cell_height` en puntos lógicos (hoy el plugin usa constantes
