@@ -1,0 +1,10 @@
+Package {
+    name: "port_smooth_cursor_hot"
+    src: "src"
+    entry: "port.smooth_cursor.main.main"
+    ffi: Ffi {
+        symbols: [
+            "plugin_hook",
+        ]
+    }
+}

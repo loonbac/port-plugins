@@ -1,0 +1,57 @@
+//! `shortcuts` as a Blood hot dylib: the in-process Rust plugin
+//! (`in-process/shortcuts`) ported to the hot tier contract.
+//!
+//! Entry point resolved by the host with `dlsym("plugin_hook")`:
+//! `(state, op, arg) -> u64`, op 0 = install, 1 = tick, 2 = key. A key
+//! answer packs the decision in bits 63..32 (0 pass / 1 consume) and the
+//! packed key in bits 31..0 — the same protocol the window applies in
+//! `port.ui.hot_plugins.apply_key_decision`.
+//!
+//! Packed key layout (from `port.ui.term_view.packed_from_core_key`):
+//! modifier bits ctrl 1<<24, alt 1<<25, shift 1<<26, text 1<<27, named
+//! 1<<21; a character key carries its scalar in bits 20..0.
+//!
+//! What does NOT port from the Rust plugin: bindings to callbacks and to
+//! services published by other plugins. The hot tier has no services
+//! directory and no callback registry — a matched binding can only consume
+//! the key. The binding table therefore lives in code (`is_bound`): change
+//! it, rebuild, and the window's mtime reload applies it live, because the
+//! surviving state box holds only counters. See ../MIGRATION.md for the gap.
+
+namespace port.shortcuts_hot.main
+
+priv const PACK_CTRL: u32 = 1u32 << 24u32
+priv const PACK_SHIFT: u32 = 1u32 << 26u32
+
+/// Decision 1 (consume) shifted into the answer's high word.
+priv const DECISION_CONSUME: u64 = 1u64 << 32u64
+
+/// Whether the packed key matches a binding. Today: `ctrl+shift+k`
+/// (ctrl 1<<24 | shift 1<<26 | `k`), the canonical binding of the Rust
+/// plugin's tests and README example. Consuming it keeps the chord from
+/// reaching the program, which is all the hot tier can do with it.
+priv fn is_bound(packed: u32) -> bool {
+    packed == (PACK_CTRL | PACK_SHIFT | 107u32)
+}
+
+/// Entry point resolved by the host with `dlsym("plugin_hook")`.
+@export("plugin_hook")
+pub fn plugin_hook(state: u64, op: u64, arg: u64) -> u64 {
+    if op == 0u64 {
+        let st = port.shortcuts_hot.ShortcutsState { calls: 0u64, hits: 0u64 }
+        return std.hot.box_new<port.shortcuts_hot.ShortcutsState>(move st)
+    }
+    let st: port.shortcuts_hot.ShortcutsState = std.hot.box_take<port.shortcuts_hot.ShortcutsState>(state)
+    defer std.hot.box_put<port.shortcuts_hot.ShortcutsState>(state, move st)
+    st.calls = st.calls + 1u64
+    if op == 2u64 {
+        if is_bound(arg.to_u32()) {
+            st.hits = st.hits + 1u64
+            return DECISION_CONSUME | arg
+        }
+        // Pass: decision 0 in the high word, original packed key below.
+        return arg & 0xFFFF_FFFFu64
+    }
+    // Tick (op 1) and any unknown op: no decision to make.
+    0u64
+}

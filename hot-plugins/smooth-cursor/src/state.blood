@@ -1,0 +1,33 @@
+//! State carried by the `smooth-cursor` hot image across reload
+//! generations: the animator's previous/current cursor cells (in cell
+//! units) plus the tick counter that stands in for elapsed time. The
+//! layout is private to this plugin but must stay structurally stable
+//! between generations (the box handle survives a reload).
+
+namespace port.smooth_cursor
+
+/// Owned animator state stored in the `std.hot` box.
+@repr(C) pub struct SmoothState {
+    /// Non-install hook calls seen.
+    pub calls: u64
+    /// Whether a previous cell exists (a distinct animation start).
+    pub has_prev: bool
+    /// Previous target cell, fractional columns.
+    pub prev_col: f32
+    /// Previous target cell, fractional rows.
+    pub prev_row: f32
+    /// Whether a current cell exists.
+    pub has_cur: bool
+    /// Current target cell, fractional columns.
+    pub cur_col: f32
+    /// Current target cell, fractional rows.
+    pub cur_row: f32
+    /// Last observed cursor cell column (change detector).
+    pub last_col: u64
+    /// Last observed cursor cell row (change detector).
+    pub last_row: u64
+    /// Whether any cursor cell has been observed since the last hide.
+    pub has_last: bool
+    /// Ticks since the current target was set (16 ms per tick slot).
+    pub ticks_since_change: u64
+}

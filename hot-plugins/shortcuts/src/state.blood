@@ -1,0 +1,17 @@
+//! State carried by the `shortcuts` hot image across reload generations.
+//!
+//! The layout is private to this plugin (the host only holds the `u64` box
+//! handle) but must stay structurally stable between generations: a reload
+//! swaps the code under the same handle. Only counters live here — the
+//! binding table is code (see `main.blood`), so a reload applies a new
+//! table immediately instead of consulting the surviving state.
+
+namespace port.shortcuts_hot
+
+/// Owned state stored in the `std.hot` box: hook counters only.
+@repr(C) pub struct ShortcutsState {
+    /// Hook calls seen (op 1 and op 2).
+    pub calls: u64
+    /// Key calls that matched a binding and were consumed.
+    pub hits: u64
+}

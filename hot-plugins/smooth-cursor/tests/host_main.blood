@@ -1,0 +1,101 @@
+//! Test driver copied over the demo host by test.sh: publishes
+//! `FrameInfo` into a paint box like the window does, ticks the plugin
+//! (op 1, arg = paint box), drains the commands like draw does, and
+//! checks the animator contract with geometry: first appearance pushes
+//! nothing; a jump pushes trail + animated cursor whose rect uses the
+//! published cell metrics (10x20 here, distinct from the 8.4x16.8
+//! fallback constants); a jump with zero metrics falls back to the
+//! constants; a row+column jump snaps the row (rect.y and trail.y are
+//! exactly the new row, never interpolated). Exits 0 only when every
+//! count and rect matches exactly.
+
+namespace port.hot_plugins.host
+
+/// Drains the paint box and returns `(count, cursor_x, cursor_w,
+/// cursor_y, trail_y)` from the second (cursor) and first (trail)
+/// rects, 0s when absent.
+priv fn drain(paint_box: u64) -> (u64, u32, u32, u32, u32) {
+    let ctx = std.hot.box_take<port.hot_plugins.paint.TickCtx>(paint_box)
+    let n = ctx.cmds.len()
+    let found: (u32, u32, u32, u32) = (0u32, 0u32, 0u32, 0u32)
+    if n >= 2u64 {
+        match ctx.cmds[1] {
+            .Rect { x, y, w, .. } => found = (x.to_u32(), w.to_u32(), y.to_u32(), found.3),
+            .Text { .. } => {},
+        }
+        match ctx.cmds[0] {
+            .Rect { y, .. } => found = (found.0, found.1, found.2, y.to_u32()),
+            .Text { .. } => {},
+        }
+    }
+    ctx.cmds = []
+    std.hot.box_put<port.hot_plugins.paint.TickCtx>(paint_box, move ctx)
+    (n, found.0, found.1, found.2, found.3)
+}
+
+priv fn set_info(paint_box: u64, col: u64, row: u64, cw: f32, ch: f32) {
+    let ctx = std.hot.box_take<port.hot_plugins.paint.TickCtx>(paint_box)
+    ctx.info.cursor_col = col
+    ctx.info.cursor_row = row
+    ctx.info.cell_width = cw
+    ctx.info.cell_height = ch
+    std.hot.box_put<port.hot_plugins.paint.TickCtx>(paint_box, move ctx)
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio } {
+    provide { std.Unsafe } {
+        provide { port.hot_plugins.loader.Dl } {
+            provide { std.mem.Arena } {
+                let args = std.os.args()
+                if args.len() < 1u64 { return 2u8 }
+                let loaded = port.hot_plugins.loader.LoadedPlugin.load(args[0].clone())
+                let .Some(p) = loaded else { return 3u8 }
+                let _ = p.start()
+                let empty: Vec<port.hot_plugins.paint.PaintCmd> = []
+                let info = port.hot_plugins.paint.FrameInfo {
+                    cols: 80u64, rows: 24u64,
+                    cursor_row: 5u64, cursor_col: 10u64,
+                    cursor_visible: true, display_offset: 0u64,
+                    cell_width: 10.0, cell_height: 20.0,
+                }
+                let ctx0 = port.hot_plugins.paint.TickCtx { cmds: empty, info: info }
+                let paint_box = std.hot.box_new<port.hot_plugins.paint.TickCtx>(move ctx0)
+                let _ = p.call_hook(1u64, paint_box)
+                let a = drain(paint_box)
+                set_info(paint_box, 20u64, 5u64, 10.0, 20.0)
+                let _ = p.call_hook(1u64, paint_box)
+                let b = drain(paint_box)
+                set_info(paint_box, 30u64, 5u64, 0.0, 0.0)
+                let _ = p.call_hook(1u64, paint_box)
+                let c = drain(paint_box)
+                set_info(paint_box, 10u64, 8u64, 10.0, 20.0)
+                let _ = p.call_hook(1u64, paint_box)
+                let d = drain(paint_box)
+                let out = "a="
+                out.push_u64(a.0)
+                out.push(" b=")
+                out.push_u64(b.0)
+                out.push(" bx=")
+                out.push_u64(b.1.to_u64())
+                out.push(" bw=")
+                out.push_u64(b.2.to_u64())
+                out.push(" c=")
+                out.push_u64(c.0)
+                out.push(" cx=")
+                out.push_u64(c.1.to_u64())
+                out.push(" cw=")
+                out.push_u64(c.2.to_u64())
+                out.push(" d=")
+                out.push_u64(d.0)
+                out.push(" dy=")
+                out.push_u64(d.3.to_u64())
+                out.push(" dty=")
+                out.push_u64(d.4.to_u64())
+                out.push("\n")
+                std.sys.Stdio.write_out(std.bytes.of_str(out).view_of()) ?? return 5u8
+                let ok = a.0 == 0u64 && b.0 == 2u64 && b.1 == 100u32 && b.2 == 10u32 && c.0 == 2u64 && c.1 == 168u32 && c.2 == 8u32 && d.0 == 2u64 && d.3 == 160u32 && d.4 == 160u32
+                if ok { 0u8 } else { 1u8 }
+            }
+        }
+    }
+}

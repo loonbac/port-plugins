@@ -1,0 +1,10 @@
+Package {
+    name: "port_shortcuts_hot"
+    src: "src"
+    entry: "port.shortcuts_hot.main.main"
+    ffi: Ffi {
+        symbols: [
+            "plugin_hook",
+        ]
+    }
+}
