@@ -23,6 +23,25 @@ El plugin toma los datos efectivos de apariencia desde `FrameInfo`:
     instalado): modo `Solid` — pinta paneles sólidos con el color de
     fondo exacto de la terminal y superficies elevadas sólidas.
 
+## Espacio reservado en `config.md`
+
+El host de PORT (`loonbac/port` ≥ `f8361dd`) reserva el área del panel
+lateral (`236pt`) y la barra superior (`40pt`) mediante el bloque nativo
+`appearance` en `~/.config/port/config.md` (+ `10pt` de margen interno):
+
+```markdown
+```appearance
+enabled = true
+padding_left = 246
+padding_top = 50
+```
+```
+
+Con ese bloque activo, la grilla del PTY, el texto, las imágenes kitty
+(`fastfetch`), el cursor animado (`smooth-cursor`) y la selección con
+ratón nacen desplazados a la derecha del sidebar y debajo de la barra
+de pestañas sin solaparse.
+
 ## Teclas
 
 | Tecla | Acción |
@@ -48,7 +67,8 @@ pasa intacto.
 
 - Los nombres son índices (`Espacio N`, `Ventana N`): el host todavía
   no publica datos de sesión (gap G2 en `../MIGRATION.md`), así que los
-  workspaces son listas del plugin —no crean sesiones PTY— y el host no
-  achica el grid del terminal.
+  workspaces son listas del plugin —no crean sesiones PTY— y la franja
+  del panel se reserva mediante `appearance` (`padding_left` / `padding_top`)
+  en `config.md`.
 - `src/paint.blood` es copia textual del host con el mismo namespace
   (la caja es nominal: otro namespace revienta `hot_check`).
