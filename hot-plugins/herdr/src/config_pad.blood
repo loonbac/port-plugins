@@ -1,0 +1,389 @@
+//! Atomic `[appearance]` padding synchronizer for `herdr`.
+//!
+//! Because `@export("plugin_hook")` cannot carry `needs { std.sys.Fs }` or
+//! `needs { std.sys.Env }` in Blood 0.0.22, this module resolves the active
+//! config path from `/proc/self/environ` (`PORT_CONFIG` > `XDG_CONFIG_HOME` >
+//! `HOME`) and performs read-modify-write via `std.os.Libc` + atomic `rename`,
+//! preserving every other section, key, comment, and `[appearance]`'s own
+//! `enabled` flag byte-for-byte.
+
+namespace port.herdr.config_pad
+
+priv const O_RDONLY: i32 = 0
+priv const O_WRONLY_CREAT_TRUNC: i32 = 577
+priv const MODE_0644: u32 = 420u32
+priv const MAX_FILE_BYTES: u64 = 1048576u64
+priv const ERRNO_ENOENT: i32 = 2
+priv const ERRNO_EINTR: i32 = 4
+
+priv enum ReadOutcome {
+    Ok { bytes: Vec<u8> }
+    NotFound
+    Failed
+}
+
+pub extern service PosixFs {
+    fn close(fd: i32) -> i32 = "close"
+    fn rename(old: std.ffi.CStr, new: std.ffi.CStr) -> i32 = "rename"
+}
+
+priv fn read_file_outcome(path: str) -> ReadOutcome needs { std.Unsafe, std.mem.Arena, std.os.Libc, PosixFs } {
+    let cpath = std.ffi.CStr.from_str(path) ?? return ReadOutcome.Failed
+    let open_res: Result<i32, i32> = try {
+        .Ok(std.os.Libc.open_cstr(cpath, O_RDONLY, 0u32)?)
+    } catch {
+        std.os.Errno { code } => .Err(code),
+    }
+    let fd = match open_res {
+        .Ok(f) => f,
+        .Err(code) => {
+            if code == ERRNO_ENOENT { return ReadOutcome.NotFound }
+            return ReadOutcome.Failed
+        },
+    }
+    let out: Vec<u8> = []
+    let buf = std.buf.filled<u8>(4096u64, 0u8)
+    let done = false
+    let failed = false
+    while !done {
+        let dst: [u8] = std.buf.slice_mut<u8>(mut buf, 0u64, 4096u64)
+        let read_res: Result<i64, i32> = try {
+            .Ok(std.os.Libc.read(fd, mut dst)?)
+        } catch {
+            std.os.Errno { code } => .Err(code),
+        }
+        match read_res {
+            .Err(code) => {
+                if code != ERRNO_EINTR {
+                    failed = true
+                    done = true
+                }
+            },
+            .Ok(n) => {
+                if n == 0i64 {
+                    done = true
+                } else if n < 0i64 {
+                    failed = true
+                    done = true
+                } else {
+                    let un = n.to_u64()
+                    if out.len() + un > MAX_FILE_BYTES {
+                        failed = true
+                        done = true
+                    } else {
+                        let i = 0u64
+                        while i < un {
+                            out.push(buf[i])
+                            i = i + 1u64
+                        }
+                    }
+                }
+            },
+        }
+    }
+    let _ = PosixFs.close(fd)
+    if failed {
+        return ReadOutcome.Failed
+    }
+    ReadOutcome.Ok { bytes: out }
+}
+
+priv fn write_file_atomic(path: str, content: str) -> bool needs { std.Unsafe, std.mem.Arena, std.os.Libc, PosixFs } {
+    let tmp = path.clone()
+    tmp.push(".herdr.tmp")
+    let ctmp = std.ffi.CStr.from_str(tmp) ?? return false
+    let cdst = std.ffi.CStr.from_str(path) ?? return false
+    let fd = std.os.Libc.open_cstr(ctmp, O_WRONLY_CREAT_TRUNC, MODE_0644) ?? return false
+    let bytes = std.bytes.of_str(content)
+    let total = bytes.len()
+    let written = 0u64
+    let ok = true
+    while written < total {
+        let n = std.os.Libc.write(fd, bytes[written..total]) ?? -1i64
+        if n <= 0i64 {
+            ok = false
+            break
+        }
+        written = written + n.to_u64()
+    }
+    let _ = PosixFs.close(fd)
+    if !ok {
+        return false
+    }
+    PosixFs.rename(ctmp, cdst) == 0
+}
+
+priv fn bytes_slice_to_str(data: [u8], start: u64, end: u64) -> str {
+    let slice: Vec<u8> = []
+    let j = start
+    while j < end {
+        slice.push(data[j])
+        j = j + 1u64
+    }
+    std.text.from_utf8(slice) ?? ""
+}
+
+priv fn match_prefix(data: [u8], start: u64, end: u64, prefix: str) -> bool {
+    let pb = std.bytes.of_str(prefix)
+    let pl = pb.len()
+    if end - start < pl {
+        return false
+    }
+    let i = 0u64
+    while i < pl {
+        if data[start + i] != pb[i] {
+            return false
+        }
+        i = i + 1u64
+    }
+    true
+}
+
+priv fn env_value(environ: [u8], key_eq: str) -> Option<str> {
+    let n = environ.len()
+    let klen = std.bytes.of_str(key_eq.clone()).len()
+    let i = 0u64
+    while i < n {
+        let start = i
+        while i < n && environ[i] != 0u8 {
+            i = i + 1u64
+        }
+        let end = i
+        if match_prefix(environ, start, end, key_eq.clone()) && end > start + klen {
+            return .Some(bytes_slice_to_str(environ, start + klen, end))
+        }
+        i = i + 1u64
+    }
+    .None
+}
+
+priv fn resolve_config_path() -> Option<str> needs { std.Unsafe, std.mem.Arena, std.os.Libc, PosixFs } {
+    let raw = read_file_outcome("/proc/self/environ")
+    let env_bytes = match raw {
+        .Ok { bytes } => bytes,
+        .NotFound => return .None,
+        .Failed => return .None,
+    }
+    let view = env_bytes[0..env_bytes.len()]
+    if env_value(view, "PORT_CONFIG=") is .Some(p) {
+        return .Some(p)
+    }
+    if env_value(view, "XDG_CONFIG_HOME=") is .Some(xdg) {
+        let p = xdg
+        p.push("/port/config.toml")
+        return .Some(p)
+    }
+    if env_value(view, "HOME=") is .Some(home) {
+        let p = home
+        p.push("/.config/port/config.toml")
+        return .Some(p)
+    }
+    .None
+}
+
+priv fn trim_bounds(data: [u8], start: u64, end: u64) -> (u64, u64) {
+    let s = start
+    let e = end
+    while s < e && (data[s] == 32u8 || data[s] == 9u8) {
+        s = s + 1u64
+    }
+    while e > s && (data[e - 1u64] == 32u8 || data[e - 1u64] == 9u8 || data[e - 1u64] == 13u8) {
+        e = e - 1u64
+    }
+    (s, e)
+}
+
+priv fn eq_bytes(data: [u8], start: u64, end: u64, lit: str) -> bool {
+    let lb = std.bytes.of_str(lit)
+    if end - start != lb.len() {
+        return false
+    }
+    let i = 0u64
+    while i < lb.len() {
+        if data[start + i] != lb[i] {
+            return false
+        }
+        i = i + 1u64
+    }
+    true
+}
+
+priv fn is_key_line(data: [u8], start: u64, end: u64, key: str) -> bool {
+    let kb = std.bytes.of_str(key)
+    let kl = kb.len()
+    if end - start < kl + 1u64 {
+        return false
+    }
+    let i = 0u64
+    while i < kl {
+        if data[start + i] != kb[i] {
+            return false
+        }
+        i = i + 1u64
+    }
+    let next = data[start + kl]
+    next == 61u8 || next == 32u8 || next == 9u8
+}
+
+priv fn is_appearance_header(data: [u8], start: u64, end: u64) -> bool {
+    if end <= start + 2u64 || data[start] != 91u8 {
+        return false
+    }
+    let close = start + 1u64
+    while close < end && data[close] != 93u8 {
+        close = close + 1u64
+    }
+    if close >= end {
+        return false
+    }
+    let after = close + 1u64
+    while after < end && (data[after] == 32u8 || data[after] == 9u8) {
+        after = after + 1u64
+    }
+    if after < end && data[after] != 35u8 {
+        return false
+    }
+    let tb = trim_bounds(data, start + 1u64, close)
+    let s = tb.0
+    let e = tb.1
+    if e >= s + 2u64 && ((data[s] == 34u8 && data[e - 1u64] == 34u8) || (data[s] == 39u8 && data[e - 1u64] == 39u8)) {
+        s = s + 1u64
+        e = e - 1u64
+    }
+    eq_bytes(data, s, e, "appearance")
+}
+
+priv fn ensure_trailing_newline(mut out: str) {
+    let ob = std.bytes.of_str(out.clone())
+    if ob.len() > 0u64 && ob[ob.len() - 1u64] != 10u8 {
+        out.push("\n")
+    }
+}
+
+priv fn push_line(mut out: str, line: str) {
+    out.push(line)
+    out.push("\n")
+}
+
+/// Pure, byte-preserving TOML `[appearance]` patcher: sets or unsets
+/// `padding_left = 246` and `padding_top = 50` while keeping all other
+/// sections, comments, and keys (including `[appearance] enabled = ...`)
+/// untouched.
+pub fn patch_appearance_toml(content: str, set_left: bool, set_top: bool) -> str {
+    let bytes = std.bytes.of_str(content.clone())
+    let n = bytes.len()
+    let out = ""
+    let in_appearance = false
+    let found_appearance = false
+    let emitted_left = false
+    let emitted_top = false
+    let i = 0u64
+    while i < n {
+        let lstart = i
+        while i < n && bytes[i] != 10u8 {
+            i = i + 1u64
+        }
+        let lend = i
+        let has_nl = i < n && bytes[i] == 10u8
+        if has_nl {
+            i = i + 1u64
+        }
+        let tb = trim_bounds(bytes, lstart, lend)
+        let ts = tb.0
+        let te = tb.1
+        let is_header = te > ts && bytes[ts] == 91u8
+        if is_header {
+            if in_appearance {
+                if set_left && !emitted_left {
+                    push_line(mut out, "padding_left = 246")
+                    emitted_left = true
+                }
+                if set_top && !emitted_top {
+                    push_line(mut out, "padding_top = 50")
+                    emitted_top = true
+                }
+            }
+            if is_appearance_header(bytes, ts, te) {
+                in_appearance = true
+                found_appearance = true
+            } else {
+                in_appearance = false
+            }
+            out.push(bytes_slice_to_str(bytes, lstart, lend))
+            if has_nl { out.push("\n") }
+        } else if in_appearance {
+            if is_key_line(bytes, ts, te, "padding_left") {
+                if set_left && !emitted_left {
+                    push_line(mut out, "padding_left = 246")
+                    emitted_left = true
+                }
+            } else if is_key_line(bytes, ts, te, "padding_top") {
+                if set_top && !emitted_top {
+                    push_line(mut out, "padding_top = 50")
+                    emitted_top = true
+                }
+            } else {
+                out.push(bytes_slice_to_str(bytes, lstart, lend))
+                if has_nl { out.push("\n") }
+            }
+        } else {
+            out.push(bytes_slice_to_str(bytes, lstart, lend))
+            if has_nl { out.push("\n") }
+        }
+    }
+    if in_appearance {
+        let need_left = set_left && !emitted_left
+        let need_top = set_top && !emitted_top
+        if need_left || need_top {
+            ensure_trailing_newline(mut out)
+        }
+        if need_left {
+            push_line(mut out, "padding_left = 246")
+        }
+        if need_top {
+            push_line(mut out, "padding_top = 50")
+        }
+    } else if !found_appearance && (set_left || set_top) {
+        let ob = std.bytes.of_str(out.clone())
+        if ob.len() > 0u64 && ob[ob.len() - 1u64] != 10u8 {
+            out.push("\n")
+        }
+        if ob.len() > 0u64 {
+            out.push("\n")
+        }
+        push_line(mut out, "[appearance]")
+        push_line(mut out, "enabled = true")
+        if set_left {
+            push_line(mut out, "padding_left = 246")
+        }
+        if set_top {
+            push_line(mut out, "padding_top = 50")
+        }
+    }
+    out
+}
+
+/// Updates `[appearance]` padding in the active `config.toml` atomically
+/// when the patched bytes differ from the file currently on disk.
+pub fn sync_appearance(set_left: bool, set_top: bool) needs { std.Unsafe, std.mem.Arena, std.os.Libc, PosixFs } {
+    let path_opt = resolve_config_path()
+    let .Some(path) = path_opt else { return }
+    let current = ""
+    match read_file_outcome(path.clone()) {
+        .Ok { bytes } => {
+            let decoded = std.text.from_utf8(bytes) ?? return
+            current = decoded
+        },
+        .NotFound => {
+            if !set_left && !set_top {
+                return
+            }
+        },
+        .Failed => return,
+    }
+    let patched = patch_appearance_toml(current.clone(), set_left, set_top)
+    if patched == current {
+        return
+    }
+    let _ = write_file_atomic(path, patched)
+}

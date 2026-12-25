@@ -16,9 +16,51 @@
 //!    `Alt+1`/`Alt+2`, and passes through plain `'x'`, `Alt+N`, `Alt+T`.
 //! 6. Compact window bounds (`420x240`): no card collides with footer
 //!    and no element exceeds `window_width`.
+//! 7. Dynamic `[appearance]` padding in isolated `PORT_CONFIG` (passed as
+//!    argv[1]): startup cleans stale padding, `TopbarOnly` writes only
+//!    `padding_top = 50`, `SidebarOnly` writes only `padding_left = 246`,
+//!    `SidebarAndTopbar` writes both, returning to `Hidden` unsets both,
+//!    while preserving comments, `[transparency]`, and `padding_right = 12`.
 //! Exits 0 only when every assertion passes.
 
 namespace port.hot_plugins.host
+
+priv fn has_substr(hay: str, needle: str) -> bool {
+    let hb = std.bytes.of_str(hay)
+    let nb = std.bytes.of_str(needle)
+    let hl = hb.len()
+    let nl = nb.len()
+    if nl == 0u64 { return true }
+    if nl > hl { return false }
+    let i = 0u64
+    while i + nl <= hl {
+        let j = 0u64
+        let matched = true
+        while j < nl {
+            if hb[i + j] != nb[j] {
+                matched = false
+                break
+            }
+            j = j + 1u64
+        }
+        if matched { return true }
+        i = i + 1u64
+    }
+    false
+}
+
+priv fn check_cfg(path: str, want_left: bool, want_top: bool) -> bool needs { std.sys.Fs } {
+    let txt = std.sys.Fs.read_text(path) ?? return false
+    let ok_pres = has_substr(txt.clone(), "# keep-user-comment")
+        && has_substr(txt.clone(), "opacity = 0.85")
+        && has_substr(txt.clone(), "[appearance] # user note")
+        && has_substr(txt.clone(), "padding_right = 12")
+        && !has_substr(txt.clone(), "padding_right = 12padding_")
+        && !has_substr(txt.clone(), "\n[appearance]\n")
+    let has_l = has_substr(txt.clone(), "padding_left = 246")
+    let has_t = has_substr(txt.clone(), "padding_top = 50")
+    ok_pres && (has_l == want_left) && (has_t == want_top)
+}
 
 priv struct DrainStats {
     pub cmds_len: u64
@@ -121,12 +163,13 @@ priv fn set_appearance(paint_box: u64, win_w: f32, win_h: f32, bg: u32, fg: u32,
     std.hot.box_put<port.hot_plugins.paint.TickCtx>(paint_box, move ctx)
 }
 
-pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio } {
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Fs } {
     provide { std.Unsafe } {
         provide { port.hot_plugins.loader.Dl } {
             provide { std.mem.Arena } {
                 let args = std.os.args()
-                if args.len() < 1u64 { return 2u8 }
+                if args.len() < 2u64 { return 2u8 }
+                let cfg_path = args[1].clone()
                 let loaded = port.hot_plugins.loader.LoadedPlugin.load(args[0].clone())
                 let .Some(p) = loaded else { return 3u8 }
                 let _ = p.start()
@@ -150,15 +193,17 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio } {
                 let shift = 1u64 << 26u64
                 let named = 1u64 << 21u64
 
-                // 1. Initial launch: 1 workspace, 1 tab -> Hidden (zero chrome!)
+                // 1. Initial launch: 1 workspace, 1 tab -> Hidden (zero chrome + stale padding cleaned!)
                 let _ = p.call_hook(1u64, paint_box)
                 let hidden0 = drain(paint_box, 800.0)
+                let cfg_h0 = check_cfg(cfg_path.clone(), false, false)
                 let ok_hidden0 = hidden0.cmds_len == 0u64
                     && hidden0.chrome_len == 0u64
                     && !hidden0.hide_cursor
 
-                // 2. Ctrl+Shift+T (uppercase 'T'=84) -> TopbarOnly (no sidebar!)
+                // 2. Ctrl+Shift+T (uppercase 'T'=84) -> TopbarOnly (no sidebar; only padding_top=50!)
                 let dec_win1 = p.call_hook(2u64, ctrl | shift | 84u64)
+                let cfg_top = check_cfg(cfg_path.clone(), false, true)
                 let _ = p.call_hook(1u64, paint_box)
                 let top_trans = drain(paint_box, 800.0)
                 set_appearance(paint_box, 1200.0, 800.0, 0xFF12151Cu32, 0xFFE6EDF3u32, 1.0)
@@ -176,8 +221,9 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio } {
                     && top_solid.topbar_h == 40u32
                     && top_solid.translucent_rounded == 0u64
 
-                // 3. Ctrl+W closes tab #2 -> back to Hidden; second Ctrl+W passes through
+                // 3. Ctrl+W closes tab #2 -> back to Hidden (padding unset); second Ctrl+W passes through
                 let dec_w1 = p.call_hook(2u64, ctrl | 119u64)
+                let cfg_h1 = check_cfg(cfg_path.clone(), false, false)
                 let _ = p.call_hook(1u64, paint_box)
                 let hidden1 = drain(paint_box, 800.0)
                 let dec_w2 = p.call_hook(2u64, ctrl | 119u64)
@@ -185,9 +231,10 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio } {
                     && hidden1.chrome_len == 0u64
                     && ((dec_w2 >> 32u64) & 0xFFFF_FFFFu64) == 0u64
 
-                // 4. Ctrl+Alt+T -> SidebarOnly (2 workspaces, 1 tab -> no topbar!)
+                // 4. Ctrl+Alt+T -> SidebarOnly (2 workspaces, 1 tab -> only padding_left=246!)
                 set_appearance(paint_box, 1200.0, 800.0, 0xFF0D0D0Eu32, 0xFFE6EDF3u32, 0.85)
                 let dec_ws = p.call_hook(2u64, ctrl | alt | 116u64)
+                let cfg_side = check_cfg(cfg_path.clone(), true, false)
                 let _ = p.call_hook(1u64, paint_box)
                 let side_trans = drain(paint_box, 800.0)
                 set_appearance(paint_box, 1200.0, 800.0, 0xFF12151Cu32, 0xFFE6EDF3u32, 1.0)
@@ -210,19 +257,22 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio } {
                     && side_black.has_solid_sidebar_bg
                     && side_black.sidebar_bg_color == 0xFF000000u32
 
-                // 5. Ctrl+Shift+T while in workspace #2 -> SidebarAndTopbar
+                // 5. Ctrl+Shift+T while in workspace #2 -> SidebarAndTopbar (both pads!)
                 set_appearance(paint_box, 1200.0, 800.0, 0xFF12151Cu32, 0xFFE6EDF3u32, 1.0)
                 let dec_win2 = p.call_hook(2u64, ctrl | shift | 116u64)
+                let cfg_both = check_cfg(cfg_path.clone(), true, true)
                 let _ = p.call_hook(1u64, paint_box)
                 let both_solid = drain(paint_box, 800.0)
                 let dec_left = p.call_hook(2u64, alt | named | 11u64)
                 let dec_right = p.call_hook(2u64, alt | named | 12u64)
                 // Alt+1 switches to workspace #1 (which still has only 1 tab -> SidebarOnly!)
                 let dec_1 = p.call_hook(2u64, alt | 49u64)
+                let cfg_ws1 = check_cfg(cfg_path.clone(), true, false)
                 let _ = p.call_hook(1u64, paint_box)
                 let ws1_side = drain(paint_box, 800.0)
                 // Alt+2 switches back to workspace #2 (2 tabs -> SidebarAndTopbar!)
                 let dec_2 = p.call_hook(2u64, alt | 50u64)
+                let cfg_ws2 = check_cfg(cfg_path.clone(), true, true)
                 let dec_x = p.call_hook(2u64, 120u64)
                 let dec_alt_n = p.call_hook(2u64, alt | 110u64)
                 let dec_alt_t = p.call_hook(2u64, alt | 116u64)
@@ -251,9 +301,11 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio } {
                 // 7. Ctrl+W cascade: close tab #2 -> SidebarOnly, then close workspace #2 -> Hidden
                 set_appearance(paint_box, 1200.0, 800.0, 0xFF0D0D0Eu32, 0xFFE6EDF3u32, 0.85)
                 let dec_cw_tab = p.call_hook(2u64, ctrl | 119u64)
+                let cfg_c1 = check_cfg(cfg_path.clone(), true, false)
                 let _ = p.call_hook(1u64, paint_box)
                 let after_cw_tab = drain(paint_box, 800.0)
                 let dec_cw_ws = p.call_hook(2u64, ctrl | 119u64)
+                let cfg_c2 = check_cfg(cfg_path.clone(), false, false)
                 let _ = p.call_hook(1u64, paint_box)
                 let after_cw_ws = drain(paint_box, 800.0)
                 let dec_cw_last = p.call_hook(2u64, ctrl | 119u64)
@@ -262,6 +314,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio } {
                     && ((dec_cw_ws >> 32u64) & 0xFFFF_FFFFu64) == 1u64
                     && after_cw_ws.chrome_len == 0u64
                     && ((dec_cw_last >> 32u64) & 0xFFFF_FFFFu64) == 0u64
+                let ok_cfg = cfg_h0 && cfg_top && cfg_h1 && cfg_side && cfg_both && cfg_ws1 && cfg_ws2 && cfg_c1 && cfg_c2
 
                 let out = "h0="
                 out.push_u64(if ok_hidden0 { 1u64 } else { 0u64 })
@@ -277,10 +330,12 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio } {
                 out.push_u64(if ok_bounds { 1u64 } else { 0u64 })
                 out.push(" casc=")
                 out.push_u64(if ok_cascade { 1u64 } else { 0u64 })
+                out.push(" cfg=")
+                out.push_u64(if ok_cfg { 1u64 } else { 0u64 })
                 out.push("\n")
                 std.sys.Stdio.write_out(std.bytes.of_str(out).view_of()) ?? return 5u8
 
-                if ok_hidden0 && ok_topbar_only && ok_close_hide && ok_sidebar_only && ok_both_keys && ok_bounds && ok_cascade { 0u8 } else { 1u8 }
+                if ok_hidden0 && ok_topbar_only && ok_close_hide && ok_sidebar_only && ok_both_keys && ok_bounds && ok_cascade && ok_cfg { 0u8 } else { 1u8 }
             }
         }
     }

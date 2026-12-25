@@ -5,6 +5,8 @@ Package {
     ffi: Ffi {
         symbols: [
             "plugin_hook",
+            "close",
+            "rename",
         ]
     }
 }

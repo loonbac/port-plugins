@@ -23,23 +23,32 @@ El plugin toma los datos efectivos de apariencia desde `FrameInfo`:
     instalado): modo `Solid` — pinta paneles sólidos con el color de
     fondo exacto de la terminal y superficies elevadas sólidas.
 
-## Espacio reservado en `config.toml`
+## Espacio reservado dinámico en `config.toml`
 
-El host de PORT (`loonbac/port` ≥ `217eddd`) reserva el área del panel
-lateral (`236pt`) y la barra superior (`40pt`) mediante la sección nativa
-`[appearance]` en `~/.config/port/config.toml` (+ `10pt` de margen interno):
+`herdr` sincroniza automáticamente `padding_left` (`246`) y `padding_top`
+(`50`) en la sección `[appearance]` de `~/.config/port/config.toml`
+(o `PORT_CONFIG` / `$XDG_CONFIG_HOME/port/config.toml`) con escritura
+atómica (`rename`) cada vez que cambia la visibilidad de los paneles,
+preservando el resto de las secciones y comentarios intactos:
+
+- `Hidden` (1 espacio, 1 ventana): elimina `padding_left` y `padding_top`
+  (el host vuelve al margen normal de `10pt` a pantalla completa).
+- `TopbarOnly` (`Ctrl+Shift+T`): escribe `padding_top = 50`.
+- `SidebarOnly` (`Ctrl+Alt+T`): escribe `padding_left = 246`.
+- `SidebarAndTopbar`: escribe ambos (`padding_left = 246`, `padding_top = 50`).
+
+El host (`loonbac/port` ≥ `ab1d292`) recarga la config en el siguiente
+tick (~16 ms), redimensiona la grilla PTY y desplaza texto, imágenes kitty,
+`smooth-cursor` y puntero sin reiniciar.
+
+**Interruptor de emergencia**: si pones `enabled = false` dentro de
+`[appearance]`, el host ignora toda la sección y mantiene el margen por
+defecto de `10pt` aunque `herdr` actualice las claves.
 
 ```toml
 [appearance]
-enabled = true
-padding_left = 246
-padding_top = 50
+enabled = false
 ```
-
-Con esa sección activa, la grilla del PTY, el texto, las imágenes kitty
-(`fastfetch`), el cursor animado (`smooth-cursor`) y la selección con
-ratón nacen desplazados a la derecha del sidebar y debajo de la barra
-de pestañas sin solaparse.
 
 ## Visibilidad bajo demanda (`ChromeLayout`)
 

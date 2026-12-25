@@ -69,6 +69,7 @@ priv enum SurfaceMode {
 }
 
 /// Explicit chrome panel visibility derived from workspace and window counts.
+@derive(Eq)
 priv enum ChromeLayout {
     Hidden
     TopbarOnly
@@ -112,14 +113,36 @@ pub fn plugin_hook(state: u64, op: u64, arg: u64) -> u64 {
             calls: 0u64, ws_count: 1u64, active_ws: 0u64,
             win_counts: counts, active_win: actives,
         }
+        provide { std.Unsafe } {
+            provide { std.mem.Arena } {
+                provide { std.os.Libc } {
+                    provide { port.herdr.config_pad.PosixFs } {
+                        sync_layout_padding(ChromeLayout.Hidden)
+                    }
+                }
+            }
+        }
         return std.hot.box_new<port.herdr.HerdrState>(move st)
     }
     let st: port.herdr.HerdrState = std.hot.box_take<port.herdr.HerdrState>(state)
     defer std.hot.box_put<port.herdr.HerdrState>(state, move st)
     st.calls = st.calls + 1u64
     if op == 2u64 {
+        let before = resolve_chrome_layout(st)
         let handled = handle_key(mut st, arg.to_u32())
         if handled {
+            let after = resolve_chrome_layout(st)
+            if before != after {
+                provide { std.Unsafe } {
+                    provide { std.mem.Arena } {
+                        provide { std.os.Libc } {
+                            provide { port.herdr.config_pad.PosixFs } {
+                                sync_layout_padding(after)
+                            }
+                        }
+                    }
+                }
+            }
             return DECISION_CONSUME | arg
         }
         return arg & 0xFFFF_FFFFu64
@@ -230,6 +253,15 @@ priv fn resolve_chrome_layout(st: port.herdr.HerdrState) -> ChromeLayout {
         ChromeLayout.TopbarOnly
     } else {
         ChromeLayout.Hidden
+    }
+}
+
+priv fn sync_layout_padding(layout: ChromeLayout) needs { std.Unsafe, std.mem.Arena, std.os.Libc, port.herdr.config_pad.PosixFs } {
+    match layout {
+        .Hidden => port.herdr.config_pad.sync_appearance(false, false),
+        .TopbarOnly => port.herdr.config_pad.sync_appearance(false, true),
+        .SidebarOnly => port.herdr.config_pad.sync_appearance(true, false),
+        .SidebarAndTopbar => port.herdr.config_pad.sync_appearance(true, true),
     }
 }
 
