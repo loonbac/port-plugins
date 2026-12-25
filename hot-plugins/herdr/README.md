@@ -23,21 +23,20 @@ El plugin toma los datos efectivos de apariencia desde `FrameInfo`:
     instalado): modo `Solid` — pinta paneles sólidos con el color de
     fondo exacto de la terminal y superficies elevadas sólidas.
 
-## Espacio reservado en `config.md`
+## Espacio reservado en `config.toml`
 
-El host de PORT (`loonbac/port` ≥ `f8361dd`) reserva el área del panel
-lateral (`236pt`) y la barra superior (`40pt`) mediante el bloque nativo
-`appearance` en `~/.config/port/config.md` (+ `10pt` de margen interno):
+El host de PORT (`loonbac/port` ≥ `217eddd`) reserva el área del panel
+lateral (`236pt`) y la barra superior (`40pt`) mediante la sección nativa
+`[appearance]` en `~/.config/port/config.toml` (+ `10pt` de margen interno):
 
-```markdown
-```appearance
+```toml
+[appearance]
 enabled = true
 padding_left = 246
 padding_top = 50
 ```
-```
 
-Con ese bloque activo, la grilla del PTY, el texto, las imágenes kitty
+Con esa sección activa, la grilla del PTY, el texto, las imágenes kitty
 (`fastfetch`), el cursor animado (`smooth-cursor`) y la selección con
 ratón nacen desplazados a la derecha del sidebar y debajo de la barra
 de pestañas sin solaparse.
@@ -74,7 +73,7 @@ Todas consumen el chord cuando aplican; el resto de las teclas pasa intacto a la
   no publica sesiones PTY independientes ni notificaciones `on_session_exit`
   (gap G2 en `../MIGRATION.md`), así que cerrar pestañas/workspaces al
   escribir `exit` en el shell requiere soporte multi-sesión en el host.
-  La franja de paneles se reserva mediante `appearance` (`padding_left` /
-  `padding_top`) en `config.md`.
+  La franja de paneles se reserva mediante `[appearance]` (`padding_left` /
+  `padding_top`) en `config.toml`.
 - `src/paint.blood` es copia textual del host con el mismo namespace
   (la caja es nominal: otro namespace revienta `hot_check`).
