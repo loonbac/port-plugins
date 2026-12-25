@@ -23,10 +23,14 @@ priv fn drain(paint_box: u64) -> (u64, u32, u32, u32, u32, u32) {
         match ctx.cmds[1] {
             .Rect { x, y, w, .. } => found = (x.to_u32(), w.to_u32(), y.to_u32(), found.3),
             .Text { .. } => {},
+            .RoundedRect { .. } => {},
+            .StyledText { .. } => {},
         }
         match ctx.cmds[0] {
             .Rect { y, .. } => found = (found.0, found.1, found.2, y.to_u32()),
             .Text { .. } => {},
+            .RoundedRect { .. } => {},
+            .StyledText { .. } => {},
         }
     }
     ctx.cmds = []
@@ -53,13 +57,19 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio } {
                 let .Some(p) = loaded else { return 3u8 }
                 let _ = p.start()
                 let empty: Vec<port.hot_plugins.paint.PaintCmd> = []
+                let empty_chrome: Vec<port.hot_plugins.paint.PaintCmd> = []
                 let info = port.hot_plugins.paint.FrameInfo {
                     cols: 80u64, rows: 24u64,
                     cursor_row: 5u64, cursor_col: 10u64,
                     cursor_visible: true, display_offset: 0u64,
                     cell_width: 10.0, cell_height: 20.0,
+                    window_width: 820.0, window_height: 500.0,
+                    bg_color: 0xFF0D0D0Eu32, fg_color: 0xFFE6EDF3u32,
+                    bg_opacity: 1.0, font_size: 16.0,
                 }
-                let ctx0 = port.hot_plugins.paint.TickCtx { cmds: empty, info: info, hide_cursor: false }
+                let ctx0 = port.hot_plugins.paint.TickCtx {
+                    cmds: empty, info: info, hide_cursor: false, chrome_cmds: empty_chrome,
+                }
                 let paint_box = std.hot.box_new<port.hot_plugins.paint.TickCtx>(move ctx0)
                 let _ = p.call_hook(1u64, paint_box)
                 let a = drain(paint_box)
