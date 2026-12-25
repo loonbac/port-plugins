@@ -1,9 +1,27 @@
 # herdr — hot dylib Blood (shell visual: workspaces + ventanas)
 
 Panel lateral izquierdo de workspaces y barra superior de ventanas,
-dibujados con la superficie genérica de pintura del host. La lógica
-de workspaces/ventanas vive en el estado del plugin y se opera con
-teclas; el cursor nativo no se toca (`hide_cursor` queda en false).
+dibujados sobre la capa de ventana completa `TickCtx.chrome_cmds` con
+`RoundedRect` y `StyledText`. La lógica de workspaces/ventanas vive en
+el estado del plugin (`HerdrState`) y se opera con teclas; el cursor
+nativo no se toca (`hide_cursor` queda en false).
+
+## Apariencia y transparencia
+
+El plugin toma los datos efectivos de apariencia desde `FrameInfo`:
+
+- **Fondo de la terminal (`bg_color` / `fg_color`)**: se adapta al
+  fondo real (incluido negro puro `0xFF000000`) y a temas oscuros o
+  claros, generando bordes, tarjetas y divisores coherentes.
+- **Detección automática de transparencia (`bg_opacity`)**:
+  - `bg_opacity < 1.0` (plugin `transparency` activo): modo
+    `Transparent` — no pinta un fondo redundante sobre el panel lateral
+    ni sobre la barra superior (evitando doble composición alfa), de
+    modo que comparte exactamente el fondo y la transparencia de la
+    terminal, con tarjetas, pestañas, badges y divisores translúcidos.
+  - `bg_opacity >= 1.0` (plugin `transparency` desactivado o no
+    instalado): modo `Solid` — pinta paneles sólidos con el color de
+    fondo exacto de la terminal y superficies elevadas sólidas.
 
 ## Teclas
 
@@ -23,15 +41,14 @@ pasa intacto.
 
 ```bash
 ./build.sh   # → dist/herdr.dylib (+ sidecar)
-./test.sh    # conteos de cmds + decisiones de tecla contra host demo
+./test.sh    # verifica modos transparente/sólido, fondo negro, teclas y límites
 ```
 
 ## Alcance y límites
 
-- Los nombres son índices (`espacio N`, `ventana N`): el host todavía
+- Los nombres son índices (`Espacio N`, `Ventana N`): el host todavía
   no publica datos de sesión (gap G2 en `../MIGRATION.md`), así que los
-  workspaces son listas del plugin —no crean sesiones PTY— y el panel
-  se pinta sobre las primeras columnas de la terminal (el grid del host
-  no se achica).
+  workspaces son listas del plugin —no crean sesiones PTY— y el host no
+  achica el grid del terminal.
 - `src/paint.blood` es copia textual del host con el mismo namespace
   (la caja es nominal: otro namespace revienta `hot_check`).

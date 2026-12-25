@@ -1,15 +1,23 @@
 //! `herdr` as a Blood hot dylib: left workspace sidebar + top window
-//! tab bar, drawn entirely through the generic paint surface, with
-//! the workspace/window model owned by the plugin and driven by the
-//! hot key hook. Visual + navigation logic only: the host publishes
-//! no session data (gap G2 in ../MIGRATION.md), so workspaces here
-//! are plugin-side lists — they do not spawn PTY sessions.
+//! tab bar, drawn through the host's full-window `chrome_cmds` layer
+//! (`RoundedRect` + `StyledText`), with the workspace/window model
+//! owned by the plugin and driven by the hot key hook.
+//!
+//! Appearance matches the active terminal automatically:
+//! - Reads `FrameInfo.bg_color` and `FrameInfo.fg_color` so the chrome
+//!   shares the terminal's exact background and adapts to dark/light themes.
+//! - Resolves an explicit `SurfaceMode` from `FrameInfo.bg_opacity`:
+//!   - `Transparent`: when the transparency plugin is active (`bg_opacity < 1.0`),
+//!     skips any redundant backdrop fill (zero double-alpha over the host
+//!     background) and draws translucent glass cards, tabs, badges, and hairlines.
+//!   - `Solid`: when transparency is disabled or not installed (`bg_opacity >= 1.0`),
+//!     paints solid `bg_color` panels with solid elevated cards, tabs, and dividers.
 //!
 //! Keys (all consume the chord; everything else passes to the PTY):
-//! - `Alt+N`        new workspace (max 9), becomes active
-//! - `Alt+1..9`     switch to workspace 1..9 (if it exists)
-//! - `Alt+T`        new window in the active workspace (max 9)
-//! - `Alt+W`        close the active window (workspace keeps >= 1)
+//! - `Alt+N`              new workspace (max 9), becomes active
+//! - `Alt+1..9`           switch to workspace 1..9 (if it exists)
+//! - `Alt+T`              new window in the active workspace (max 9)
+//! - `Alt+W`              close the active window (workspace keeps >= 1)
 //! - `Alt+Right`/`Alt+L`  next window, `Alt+Left`/`Alt+H` previous
 //!
 //! The cursor is never drawn by this plugin (`hide_cursor` stays
@@ -19,24 +27,50 @@ namespace port.herdr.main
 
 priv const PACK_CTRL: u32 = 1u32 << 24u32
 priv const PACK_ALT: u32 = 1u32 << 25u32
-priv const PACK_SHIFT: u32 = 1u32 << 26u32
 priv const PACK_NAMED: u32 = 1u32 << 21u32
 priv const NAMED_LEFT: u32 = 11u32
 priv const NAMED_RIGHT: u32 = 12u32
 priv const DECISION_CONSUME: u64 = 1u64 << 32u64
 
-priv const COLOR_PANEL: u32 = 0xFF14161Bu32
-priv const COLOR_SLOT: u32 = 0xFF1E222Bu32
-priv const COLOR_SLOT_ACTIVE: u32 = 0xFF24384Du32
-priv const COLOR_LINE: u32 = 0xFF30363Du32
-priv const COLOR_ACCENT: u32 = 0xFF58A6FFu32
-priv const COLOR_TEXT: u32 = 0xFFC9D1D9u32
-priv const COLOR_DIM: u32 = 0xFF8B949Eu32
-priv const COLOR_TAB_BG: u32 = 0xFF1B1F27u32
-priv const COLOR_TAB_ACTIVE: u32 = 0xFF2D333Bu32
+priv const FALLBACK_BG: u32 = 0xFF0D0D0Eu32
+priv const FALLBACK_FG_DARK: u32 = 0xFFE6EDF3u32
+priv const FALLBACK_FG_LIGHT: u32 = 0xFF1F2328u32
+priv const ACCENT_DARK: u32 = 0xFF58A6FFu32
+priv const ACCENT_LIGHT: u32 = 0xFF0969DAu32
 
 priv const MAX_WS: u64 = 9u64
 priv const MAX_WIN: u64 = 9u64
+
+priv const TOPBAR_H: f32 = 40.0
+priv const CARD_H: f32 = 46.0
+priv const CARD_GAP: f32 = 6.0
+priv const FOOTER_H: f32 = 68.0
+
+/// Explicit surface rendering mode derived from the terminal's effective opacity.
+priv enum SurfaceMode {
+    Solid
+    Transparent { opacity: f32 }
+}
+
+priv struct Palette {
+    pub has_panel_fill: bool
+    pub panel_bg: u32
+    pub divider: u32
+    pub accent: u32
+    pub card_active_bg: u32
+    pub card_active_border: u32
+    pub card_bg: u32
+    pub card_border: u32
+    pub tab_active_bg: u32
+    pub tab_active_border: u32
+    pub tab_bg: u32
+    pub tab_border: u32
+    pub badge_bg: u32
+    pub badge_border: u32
+    pub text_primary: u32
+    pub text_secondary: u32
+    pub text_muted: u32
+}
 
 /// Entry point resolved by the host with `dlsym("plugin_hook")`.
 /// op 0 = install, 1 = tick (arg = paint box), 2 = key (arg = packed key).
@@ -154,86 +188,348 @@ priv fn handle_key(mut st: port.herdr.HerdrState, packed: u32) -> bool {
     false
 }
 
-/// Pushes this frame's chrome (sidebar + tab bar) into the paint box.
+priv fn resolve_surface_mode(bg_opacity: f32) -> SurfaceMode {
+    if bg_opacity > 0.0 && bg_opacity < 0.999 {
+        SurfaceMode.Transparent { opacity: bg_opacity }
+    } else {
+        SurfaceMode.Solid
+    }
+}
+
+priv fn resolve_bg(raw: u32) -> u32 {
+    if (raw / 16777216u32) == 0u32 {
+        return FALLBACK_BG
+    }
+    port.hot_plugins.paint.color_rgb(
+        port.hot_plugins.paint.red_of(raw),
+        port.hot_plugins.paint.green_of(raw),
+        port.hot_plugins.paint.blue_of(raw),
+    )
+}
+
+priv fn is_dark(c: u32) -> bool {
+    let r = port.hot_plugins.paint.red_of(c).to_u32()
+    let g = port.hot_plugins.paint.green_of(c).to_u32()
+    let b = port.hot_plugins.paint.blue_of(c).to_u32()
+    (r * 299u32 + g * 587u32 + b * 114u32) < 128000u32
+}
+
+priv fn resolve_fg(raw: u32, dark: bool) -> u32 {
+    if (raw / 16777216u32) == 0u32 {
+        return if dark { FALLBACK_FG_DARK } else { FALLBACK_FG_LIGHT }
+    }
+    port.hot_plugins.paint.color_rgb(
+        port.hot_plugins.paint.red_of(raw),
+        port.hot_plugins.paint.green_of(raw),
+        port.hot_plugins.paint.blue_of(raw),
+    )
+}
+
+priv fn with_alpha(c: u32, a: u8) -> u32 {
+    port.hot_plugins.paint.color(
+        a,
+        port.hot_plugins.paint.red_of(c),
+        port.hot_plugins.paint.green_of(c),
+        port.hot_plugins.paint.blue_of(c),
+    )
+}
+
+priv fn mix_color(a: u32, b: u32, pct: u32, alpha: u8) -> u32 {
+    let inv = 100u32 - pct
+    let r = (port.hot_plugins.paint.red_of(a).to_u32() * inv + port.hot_plugins.paint.red_of(b).to_u32() * pct) / 100u32
+    let g = (port.hot_plugins.paint.green_of(a).to_u32() * inv + port.hot_plugins.paint.green_of(b).to_u32() * pct) / 100u32
+    let bl = (port.hot_plugins.paint.blue_of(a).to_u32() * inv + port.hot_plugins.paint.blue_of(b).to_u32() * pct) / 100u32
+    port.hot_plugins.paint.color(alpha, r.to_u8(), g.to_u8(), bl.to_u8())
+}
+
+priv fn build_palette(raw_bg: u32, raw_fg: u32, mode: SurfaceMode) -> Palette {
+    let bg = resolve_bg(raw_bg)
+    let dark = is_dark(bg)
+    let fg = resolve_fg(raw_fg, dark)
+    let accent = if dark { ACCENT_DARK } else { ACCENT_LIGHT }
+    match mode {
+        .Solid => Palette {
+            has_panel_fill: true,
+            panel_bg: bg,
+            divider: mix_color(bg, fg, 14u32, 255u8),
+            accent: accent,
+            card_active_bg: mix_color(bg, accent, 16u32, 255u8),
+            card_active_border: mix_color(bg, accent, 45u32, 255u8),
+            card_bg: mix_color(bg, fg, 4u32, 255u8),
+            card_border: mix_color(bg, fg, 9u32, 255u8),
+            tab_active_bg: mix_color(bg, accent, 18u32, 255u8),
+            tab_active_border: mix_color(bg, accent, 48u32, 255u8),
+            tab_bg: mix_color(bg, fg, 3u32, 255u8),
+            tab_border: mix_color(bg, fg, 8u32, 255u8),
+            badge_bg: mix_color(bg, fg, 8u32, 255u8),
+            badge_border: mix_color(bg, fg, 15u32, 255u8),
+            text_primary: fg,
+            text_secondary: mix_color(bg, fg, 68u32, 255u8),
+            text_muted: mix_color(bg, fg, 48u32, 255u8),
+        },
+        .Transparent { opacity } => {
+            let scaled = (opacity * 200.0).to_u32()
+            let active_a: u8 = if scaled < 110u32 { 110u8 } else if scaled > 185u32 { 185u8 } else { scaled.to_u8() }
+            let idle_a: u8 = if active_a > 35u8 { active_a - 35u8 } else { 85u8 }
+            let badge_a: u8 = if active_a > 25u8 { active_a - 25u8 } else { 95u8 }
+            Palette {
+                has_panel_fill: false,
+                panel_bg: 0u32,
+                divider: with_alpha(fg, 44u8),
+                accent: accent,
+                card_active_bg: mix_color(bg, accent, 22u32, active_a),
+                card_active_border: with_alpha(accent, 140u8),
+                card_bg: mix_color(bg, fg, 6u32, idle_a),
+                card_border: with_alpha(fg, 32u8),
+                tab_active_bg: mix_color(bg, accent, 24u32, active_a),
+                tab_active_border: with_alpha(accent, 150u8),
+                tab_bg: mix_color(bg, fg, 5u32, idle_a),
+                tab_border: with_alpha(fg, 30u8),
+                badge_bg: mix_color(bg, fg, 10u32, badge_a),
+                badge_border: with_alpha(fg, 44u8),
+                text_primary: fg,
+                text_secondary: with_alpha(fg, 200u8),
+                text_muted: with_alpha(fg, 145u8),
+            }
+        },
+    }
+}
+
+priv fn compute_sidebar_w(win_w: f32) -> f32 {
+    let w: f32 = 236.0
+    if win_w < 500.0 {
+        let cap = win_w * 0.34
+        if w > cap { w = cap }
+        return w
+    }
+    let cap = win_w * 0.28
+    if w > cap { w = cap }
+    if w < 168.0 && cap >= 168.0 { w = 168.0 }
+    w
+}
+
+/// Pushes this frame's chrome (sidebar + tab bar) into `ctx.chrome_cmds`
+/// in full-window coordinates `(0, 0)..(window_width, window_height)`.
 priv fn paint(mut ctx: port.hot_plugins.paint.TickCtx, st: port.herdr.HerdrState) {
     let info = ctx.info
     let cell_w = if info.cell_width > 0.0 { info.cell_width } else { 8.6 }
     let cell_h = if info.cell_height > 0.0 { info.cell_height } else { 21.0 }
-    let cols = info.cols
-    let rows = info.rows
-    let sidebar_cells: f32 = 12.0
-    if cols >= 100u64 {
-        sidebar_cells = 24.0
-    } else if cols >= 60u64 {
-        sidebar_cells = 18.0
+    let win_w = if info.window_width > 0.0 { info.window_width } else { info.cols.to_f32() * cell_w }
+    let win_h = if info.window_height > 0.0 { info.window_height } else { info.rows.to_f32() * cell_h }
+    if win_w < 80.0 || win_h < 60.0 {
+        return
     }
-    let sidebar_w = sidebar_cells * cell_w
-    let cap_w = cols.to_f32() * cell_w * 0.35
-    if sidebar_w > cap_w {
-        sidebar_w = cap_w
+
+    let mode = resolve_surface_mode(info.bg_opacity)
+    let pal = build_palette(info.bg_color, info.fg_color, mode)
+    let sidebar_w = compute_sidebar_w(win_w)
+    let topbar_w = win_w - sidebar_w
+
+    // 1. Backdrops (emitted ONLY in Solid mode; in Transparent mode the host
+    //    terminal background already provides exact bg_color + bg_opacity).
+    if pal.has_panel_fill {
+        ctx.chrome_cmds.push(port.hot_plugins.paint.PaintCmd.Rect {
+            x: 0.0, y: 0.0, w: sidebar_w, h: win_h, color: pal.panel_bg,
+        })
+        ctx.chrome_cmds.push(port.hot_plugins.paint.PaintCmd.Rect {
+            x: sidebar_w, y: 0.0, w: topbar_w, h: TOPBAR_H, color: pal.panel_bg,
+        })
     }
-    let grid_w = cols.to_f32() * cell_w
-    let grid_h = rows.to_f32() * cell_h
-    // Sidebar panel + right border.
-    ctx.cmds.push(port.hot_plugins.paint.PaintCmd.Rect {
-        x: 0.0, y: 0.0, w: sidebar_w, h: grid_h, color: COLOR_PANEL,
+
+    // 2. Architectural 1pt hairlines: continuous 40pt top chrome divider + sidebar seam.
+    ctx.chrome_cmds.push(port.hot_plugins.paint.PaintCmd.Rect {
+        x: sidebar_w - 1.0, y: 0.0, w: 1.0, h: win_h, color: pal.divider,
     })
-    ctx.cmds.push(port.hot_plugins.paint.PaintCmd.Rect {
-        x: sidebar_w - 2.0, y: 0.0, w: 2.0, h: grid_h, color: COLOR_LINE,
+    ctx.chrome_cmds.push(port.hot_plugins.paint.PaintCmd.Rect {
+        x: 0.0, y: TOPBAR_H - 1.0, w: win_w, h: 1.0, color: pal.divider,
     })
-    ctx.cmds.push(port.hot_plugins.paint.PaintCmd.Text {
-        x: 8.0, y: 2.0, text: "PORT", color: COLOR_TEXT,
+
+    // 3. Sidebar header (aligned to TOPBAR_H = 40pt).
+    ctx.chrome_cmds.push(port.hot_plugins.paint.PaintCmd.RoundedRect {
+        x: 14.0, y: 16.0, w: 8.0, h: 8.0,
+        color: pal.accent, radius: 2.5, border_w: 0.0, border_color: 0u32,
     })
-    ctx.cmds.push(port.hot_plugins.paint.PaintCmd.Text {
-        x: 8.0, y: cell_h + 2.0, text: "ESPACIOS", color: COLOR_DIM,
+    let title_w = sidebar_w - 78.0
+    if title_w < 24.0 { title_w = 24.0 }
+    ctx.chrome_cmds.push(port.hot_plugins.paint.PaintCmd.StyledText {
+        x: 28.0, y: 11.0, w: title_w, h: 20.0,
+        text: "PORT", color: pal.text_primary, font_size: 13.0,
     })
-    // Workspace slots.
+    if sidebar_w >= 140.0 {
+        let count_pill_w: f32 = 38.0
+        let count_pill_x = sidebar_w - 12.0 - count_pill_w
+        ctx.chrome_cmds.push(port.hot_plugins.paint.PaintCmd.RoundedRect {
+            x: count_pill_x, y: 10.0, w: count_pill_w, h: 20.0,
+            color: pal.badge_bg, radius: 10.0, border_w: 1.0, border_color: pal.badge_border,
+        })
+        let count_txt = ""
+        count_txt.push_u64(st.ws_count)
+        count_txt.push("/9")
+        ctx.chrome_cmds.push(port.hot_plugins.paint.PaintCmd.StyledText {
+            x: count_pill_x + 8.0, y: 11.5, w: count_pill_w - 10.0, h: 16.0,
+            text: count_txt, color: pal.text_muted, font_size: 10.5,
+        })
+    }
+
+    // 4. Section heading.
+    let inner_w = sidebar_w - 28.0
+    if inner_w < 20.0 { inner_w = 20.0 }
+    ctx.chrome_cmds.push(port.hot_plugins.paint.PaintCmd.StyledText {
+        x: 14.0, y: 51.0, w: inner_w, h: 16.0,
+        text: "ESPACIOS", color: pal.text_muted, font_size: 10.5,
+    })
+
+    // 5. Workspace cards (clipped cleanly above the footer).
+    let show_footer = win_h >= 220.0
+    let footer_y = win_h - FOOTER_H
+    let list_max_y = if show_footer { footer_y - 10.0 } else { win_h - 10.0 }
+    let list_y: f32 = 74.0
+    let show_shortcut_badge = sidebar_w >= 190.0
+    let badge_w: f32 = 42.0
+    let badge_x = sidebar_w - 18.0 - badge_w
+    let card_text_w = if show_shortcut_badge { badge_x - 28.0 } else { sidebar_w - 34.0 }
+    if card_text_w < 24.0 { card_text_w = 24.0 }
+
     for i in 0..st.ws_count {
-        let slot_y = (2.0 + i.to_f32() * 3.0) * cell_h
-        let active = i == st.active_ws
-        ctx.cmds.push(port.hot_plugins.paint.PaintCmd.Rect {
-            x: 6.0, y: slot_y, w: sidebar_w - 12.0, h: 2.0 * cell_h,
-            color: if active { COLOR_SLOT_ACTIVE } else { COLOR_SLOT },
-        })
-        if active {
-            ctx.cmds.push(port.hot_plugins.paint.PaintCmd.Rect {
-                x: 0.0, y: slot_y, w: 3.0, h: 2.0 * cell_h, color: COLOR_ACCENT,
+        let slot_y = list_y + i.to_f32() * (CARD_H + CARD_GAP)
+        if slot_y + CARD_H <= list_max_y {
+            let active = i == st.active_ws
+            ctx.chrome_cmds.push(port.hot_plugins.paint.PaintCmd.RoundedRect {
+                x: 10.0, y: slot_y, w: sidebar_w - 20.0, h: CARD_H,
+                color: if active { pal.card_active_bg } else { pal.card_bg },
+                radius: 7.0,
+                border_w: 1.0,
+                border_color: if active { pal.card_active_border } else { pal.card_border },
             })
+            if active {
+                ctx.chrome_cmds.push(port.hot_plugins.paint.PaintCmd.RoundedRect {
+                    x: 10.0, y: slot_y + 9.0, w: 3.0, h: 28.0,
+                    color: pal.accent, radius: 1.5, border_w: 0.0, border_color: 0u32,
+                })
+            }
+            let title = if card_text_w >= 86.0 { "Espacio " } else { "Esp " }
+            title.push_u64(i + 1u64)
+            ctx.chrome_cmds.push(port.hot_plugins.paint.PaintCmd.StyledText {
+                x: 22.0, y: slot_y + 7.0, w: card_text_w, h: 18.0,
+                text: title,
+                color: if active { pal.text_primary } else { pal.text_secondary },
+                font_size: 13.0,
+            })
+            let wc = st.win_counts[i]
+            let meta = ""
+            meta.push_u64(wc)
+            if card_text_w >= 86.0 {
+                meta.push(if wc == 1u64 { " ventana" } else { " ventanas" })
+            } else {
+                meta.push(" v")
+            }
+            ctx.chrome_cmds.push(port.hot_plugins.paint.PaintCmd.StyledText {
+                x: 22.0, y: slot_y + 25.0, w: card_text_w, h: 16.0,
+                text: meta,
+                color: pal.text_muted,
+                font_size: 11.0,
+            })
+            if show_shortcut_badge {
+                ctx.chrome_cmds.push(port.hot_plugins.paint.PaintCmd.RoundedRect {
+                    x: badge_x, y: slot_y + 14.0, w: badge_w, h: 18.0,
+                    color: pal.badge_bg, radius: 4.0,
+                    border_w: 1.0, border_color: pal.badge_border,
+                })
+                let key_lbl = "Alt+"
+                key_lbl.push_u64(i + 1u64)
+                ctx.chrome_cmds.push(port.hot_plugins.paint.PaintCmd.StyledText {
+                    x: badge_x + 6.0, y: slot_y + 16.0, w: badge_w - 8.0, h: 15.0,
+                    text: key_lbl, color: pal.text_muted, font_size: 10.0,
+                })
+            }
         }
-        let label = "espacio "
-        label.push_u64(i + 1u64)
-        label.push(" · ")
-        label.push_u64(st.win_counts[i])
-        label.push(" v")
-        ctx.cmds.push(port.hot_plugins.paint.PaintCmd.Text {
-            x: 12.0, y: slot_y + cell_h * 0.5, text: label,
-            color: if active { COLOR_TEXT } else { COLOR_DIM },
+    }
+
+    // 6. Bottom shortcut footer.
+    if show_footer {
+        ctx.chrome_cmds.push(port.hot_plugins.paint.PaintCmd.Rect {
+            x: 12.0, y: footer_y, w: sidebar_w - 24.0, h: 1.0, color: pal.divider,
+        })
+        let hint1 = if inner_w >= 145.0 { "Alt+N  nuevo espacio" } else { "Alt+N espacio" }
+        let hint2 = if inner_w >= 145.0 { "Alt+T  nueva ventana" } else { "Alt+T ventana" }
+        let hint3 = if inner_w >= 145.0 { "Alt+W  cerrar · Alt+←/→" } else { "Alt+W cerrar" }
+        ctx.chrome_cmds.push(port.hot_plugins.paint.PaintCmd.StyledText {
+            x: 14.0, y: footer_y + 10.0, w: inner_w, h: 16.0,
+            text: hint1, color: pal.text_muted, font_size: 10.5,
+        })
+        ctx.chrome_cmds.push(port.hot_plugins.paint.PaintCmd.StyledText {
+            x: 14.0, y: footer_y + 27.0, w: inner_w, h: 16.0,
+            text: hint2, color: pal.text_muted, font_size: 10.5,
+        })
+        ctx.chrome_cmds.push(port.hot_plugins.paint.PaintCmd.StyledText {
+            x: 14.0, y: footer_y + 44.0, w: inner_w, h: 16.0,
+            text: hint3, color: pal.text_muted, font_size: 10.5,
         })
     }
-    // Top window tab bar (right of the sidebar).
-    ctx.cmds.push(port.hot_plugins.paint.PaintCmd.Rect {
-        x: sidebar_w, y: 0.0, w: grid_w - sidebar_w, h: cell_h, color: COLOR_TAB_BG,
-    })
+
+    // 7. Top window tab bar (right of the sidebar).
     let n = st.win_counts[st.active_ws]
     let act = st.active_win[st.active_ws]
-    let tab_w = 18.0 * cell_w
-    for j in 0..n {
-        let tab_x = sidebar_w + 4.0 + j.to_f32() * (tab_w + 4.0)
-        let active_tab = j == act
-        ctx.cmds.push(port.hot_plugins.paint.PaintCmd.Rect {
-            x: tab_x, y: 3.0, w: tab_w, h: cell_h - 6.0,
-            color: if active_tab { COLOR_TAB_ACTIVE } else { COLOR_SLOT },
-        })
-        let label = "ventana "
-        label.push_u64(j + 1u64)
-        ctx.cmds.push(port.hot_plugins.paint.PaintCmd.Text {
-            x: tab_x + 8.0, y: 2.0, text: label,
-            color: if active_tab { COLOR_TEXT } else { COLOR_DIM },
-        })
-        if active_tab {
-            ctx.cmds.push(port.hot_plugins.paint.PaintCmd.Rect {
-                x: tab_x, y: cell_h - 2.0, w: tab_w, h: 2.0, color: COLOR_ACCENT,
-            })
+    let show_new_pill = topbar_w >= 180.0
+    let new_pill_w: f32 = 68.0
+    let new_pill_x = win_w - 10.0 - new_pill_w
+    let tabs_left = sidebar_w + 10.0
+    let tabs_right = if show_new_pill { new_pill_x - 8.0 } else { win_w - 10.0 }
+    let avail_w = tabs_right - tabs_left
+    let tab_y: f32 = 7.0
+    let tab_h: f32 = 26.0
+    let tab_gap: f32 = 6.0
+
+    if avail_w >= 64.0 && n > 0u64 {
+        let raw_w = (avail_w - (n - 1u64).to_f32() * tab_gap) / n.to_f32()
+        let tab_w = raw_w
+        if tab_w > 144.0 { tab_w = 144.0 }
+        if tab_w < 64.0 { tab_w = 64.0 }
+        for j in 0..n {
+            let tab_x = tabs_left + j.to_f32() * (tab_w + tab_gap)
+            if tab_x + tab_w <= tabs_right + 0.5 {
+                let active_tab = j == act
+                ctx.chrome_cmds.push(port.hot_plugins.paint.PaintCmd.RoundedRect {
+                    x: tab_x, y: tab_y, w: tab_w, h: tab_h,
+                    color: if active_tab { pal.tab_active_bg } else { pal.tab_bg },
+                    radius: 6.0,
+                    border_w: 1.0,
+                    border_color: if active_tab { pal.tab_active_border } else { pal.tab_border },
+                })
+                if active_tab {
+                    ctx.chrome_cmds.push(port.hot_plugins.paint.PaintCmd.RoundedRect {
+                        x: tab_x + 9.0, y: tab_y + 10.0, w: 6.0, h: 6.0,
+                        color: pal.accent, radius: 3.0, border_w: 0.0, border_color: 0u32,
+                    })
+                    ctx.chrome_cmds.push(port.hot_plugins.paint.PaintCmd.RoundedRect {
+                        x: tab_x + 8.0, y: tab_y + tab_h - 2.0, w: tab_w - 16.0, h: 2.0,
+                        color: pal.accent, radius: 1.0, border_w: 0.0, border_color: 0u32,
+                    })
+                }
+                let label = if tab_w >= 100.0 { "Ventana " } else { "V" }
+                label.push_u64(j + 1u64)
+                let text_x = if active_tab { tab_x + 20.0 } else { tab_x + 10.0 }
+                let text_w = if active_tab { tab_w - 26.0 } else { tab_w - 18.0 }
+                if text_w < 16.0 { text_w = 16.0 }
+                ctx.chrome_cmds.push(port.hot_plugins.paint.PaintCmd.StyledText {
+                    x: text_x, y: tab_y + 5.0, w: text_w, h: 18.0,
+                    text: label,
+                    color: if active_tab { pal.text_primary } else { pal.text_secondary },
+                    font_size: 12.0,
+                })
+            }
         }
+    }
+
+    if show_new_pill {
+        ctx.chrome_cmds.push(port.hot_plugins.paint.PaintCmd.RoundedRect {
+            x: new_pill_x, y: tab_y, w: new_pill_w, h: tab_h,
+            color: pal.badge_bg, radius: 6.0,
+            border_w: 1.0, border_color: pal.badge_border,
+        })
+        ctx.chrome_cmds.push(port.hot_plugins.paint.PaintCmd.StyledText {
+            x: new_pill_x + 10.0, y: tab_y + 6.0, w: new_pill_w - 14.0, h: 16.0,
+            text: "+ Alt+T", color: pal.text_muted, font_size: 11.0,
+        })
     }
 }
