@@ -1,7 +1,16 @@
-//! `herdr` as a Blood hot dylib: left workspace sidebar + top window
-//! tab bar, drawn through the host's full-window `chrome_cmds` layer
-//! (`RoundedRect` + `StyledText`), with the workspace/window model
+//! `herdr` as a Blood hot dylib: on-demand left workspace sidebar + top
+//! window tab bar, drawn through the host's full-window `chrome_cmds`
+//! layer (`RoundedRect` + `StyledText`), with the workspace/window model
 //! owned by the plugin and driven by the hot key hook.
+//!
+//! Visibility (`ChromeLayout`, matching original Rust herdr):
+//! - Starts with 1 workspace and 1 tab (`Hidden`: zero chrome drawn).
+//! - Opening a second tab (`Ctrl+Shift+T`) reveals ONLY the top tab bar
+//!   (`TopbarOnly`).
+//! - Opening a second workspace (`Ctrl+Alt+T`) reveals the left sidebar
+//!   (`SidebarOnly`, or `SidebarAndTopbar` when the active workspace has
+//!   > 1 tab).
+//! - Closing tabs/workspaces back to 1 hides each panel automatically.
 //!
 //! Appearance matches the active terminal automatically:
 //! - Reads `FrameInfo.bg_color` and `FrameInfo.fg_color` so the chrome
@@ -9,16 +18,22 @@
 //! - Resolves an explicit `SurfaceMode` from `FrameInfo.bg_opacity`:
 //!   - `Transparent`: when the transparency plugin is active (`bg_opacity < 1.0`),
 //!     skips any redundant backdrop fill (zero double-alpha over the host
-//!     background) and draws translucent glass cards, tabs, badges, and hairlines.
+//!     background) and draws translucent frosted cards, tabs, badges, and hairlines.
 //!   - `Solid`: when transparency is disabled or not installed (`bg_opacity >= 1.0`),
 //!     paints solid `bg_color` panels with solid elevated cards, tabs, and dividers.
 //!
-//! Keys (all consume the chord; everything else passes to the PTY):
-//! - `Alt+N`              new workspace (max 9), becomes active
-//! - `Alt+1..9`           switch to workspace 1..9 (if it exists)
-//! - `Alt+T`              new window in the active workspace (max 9)
-//! - `Alt+W`              close the active window (workspace keeps >= 1)
-//! - `Alt+Right`/`Alt+L`  next window, `Alt+Left`/`Alt+H` previous
+//! Keys (matching original Rust herdr; consumed when handled, else passed to PTY):
+//! - `Ctrl+Alt+T`            new workspace (max 9), becomes active
+//! - `Alt+1..9`              switch to workspace 1..9 (if it exists)
+//! - `Ctrl+Shift+T`          new window in the active workspace (max 9)
+//! - `Ctrl+W`                close active window (or active workspace if it had
+//!                           only 1 window and > 1 workspaces exist; passes to
+//!                           PTY on the last remaining window of the last workspace)
+//! - `Alt+Right`/`Alt+Left`  next / previous window in the active workspace
+//!
+//! Note: closing tabs/workspaces on shell `exit` requires host multi-PTY
+//! session lifecycle hooks (gap G2 in ../MIGRATION.md); today the host runs
+//! a single PTY per window without `on_session_exit` callbacks.
 //!
 //! The cursor is never drawn by this plugin (`hide_cursor` stays
 //! false; the native cursor remains visible).
@@ -27,6 +42,7 @@ namespace port.herdr.main
 
 priv const PACK_CTRL: u32 = 1u32 << 24u32
 priv const PACK_ALT: u32 = 1u32 << 25u32
+priv const PACK_SHIFT: u32 = 1u32 << 26u32
 priv const PACK_NAMED: u32 = 1u32 << 21u32
 priv const NAMED_LEFT: u32 = 11u32
 priv const NAMED_RIGHT: u32 = 12u32
@@ -50,6 +66,14 @@ priv const FOOTER_H: f32 = 68.0
 priv enum SurfaceMode {
     Solid
     Transparent { opacity: f32 }
+}
+
+/// Explicit chrome panel visibility derived from workspace and window counts.
+priv enum ChromeLayout {
+    Hidden
+    TopbarOnly
+    SidebarOnly
+    SidebarAndTopbar
 }
 
 priv struct Palette {
@@ -84,9 +108,8 @@ pub fn plugin_hook(state: u64, op: u64, arg: u64) -> u64 {
             actives.push(0u64)
         }
         counts[0] = 1u64
-        counts[1] = 1u64
         let st = port.herdr.HerdrState {
-            calls: 0u64, ws_count: 2u64, active_ws: 0u64,
+            calls: 0u64, ws_count: 1u64, active_ws: 0u64,
             win_counts: counts, active_win: actives,
         }
         return std.hot.box_new<port.herdr.HerdrState>(move st)
@@ -113,11 +136,14 @@ pub fn plugin_hook(state: u64, op: u64, arg: u64) -> u64 {
 /// Applies one packed hot-tier key to the workspace model. Returns
 /// true when the chord belongs to herdr (the key is consumed).
 priv fn handle_key(mut st: port.herdr.HerdrState, packed: u32) -> bool {
-    if (packed & PACK_ALT) == 0u32 || (packed & PACK_CTRL) != 0u32 {
-        return false
-    }
-    let named = packed & PACK_NAMED != 0u32
+    let ctrl = (packed & PACK_CTRL) != 0u32
+    let alt = (packed & PACK_ALT) != 0u32
+    let shift = (packed & PACK_SHIFT) != 0u32
+    let named = (packed & PACK_NAMED) != 0u32
     if named {
+        if !alt || ctrl || shift {
+            return false
+        }
         let id = packed & 0x1FFFFFu32
         let n = st.win_counts[st.active_ws]
         if id == NAMED_RIGHT {
@@ -138,14 +164,15 @@ priv fn handle_key(mut st: port.herdr.HerdrState, packed: u32) -> bool {
     if c >= 65u32 && c <= 90u32 {
         c = c + 32u32
     }
-    if c >= 49u32 && c <= 57u32 {
-        let idx = (c - 49u32).to_u64()
-        if idx < st.ws_count {
-            st.active_ws = idx
+    if ctrl && shift && !alt && c == 116u32 {
+        let n = st.win_counts[st.active_ws]
+        if n < MAX_WIN {
+            st.win_counts[st.active_ws] = n + 1u64
+            st.active_win[st.active_ws] = n
         }
         return true
     }
-    if c == 110u32 {
+    if ctrl && alt && !shift && c == 116u32 {
         if st.ws_count < MAX_WS {
             st.win_counts[st.ws_count] = 1u64
             st.active_win[st.ws_count] = 0u64
@@ -154,38 +181,56 @@ priv fn handle_key(mut st: port.herdr.HerdrState, packed: u32) -> bool {
         }
         return true
     }
-    if c == 116u32 {
-        let n = st.win_counts[st.active_ws]
-        if n < MAX_WIN {
-            st.win_counts[st.active_ws] = n + 1u64
-            st.active_win[st.active_ws] = n
-        }
-        return true
-    }
-    if c == 119u32 {
+    if ctrl && !alt && !shift && c == 119u32 {
         let n = st.win_counts[st.active_ws]
         if n > 1u64 {
             st.win_counts[st.active_ws] = n - 1u64
             if st.active_win[st.active_ws] >= n - 1u64 {
                 st.active_win[st.active_ws] = n - 2u64
             }
+            return true
         }
-        return true
-    }
-    if c == 104u32 {
-        if st.active_win[st.active_ws] > 0u64 {
-            st.active_win[st.active_ws] = st.active_win[st.active_ws] - 1u64
+        if st.ws_count > 1u64 {
+            let idx = st.active_ws
+            let last = st.ws_count - 1u64
+            let k = idx
+            while k < last {
+                st.win_counts[k] = st.win_counts[k + 1u64]
+                st.active_win[k] = st.active_win[k + 1u64]
+                k = k + 1u64
+            }
+            st.win_counts[last] = 0u64
+            st.active_win[last] = 0u64
+            st.ws_count = last
+            if st.active_ws >= st.ws_count {
+                st.active_ws = st.ws_count - 1u64
+            }
+            return true
         }
-        return true
+        return false
     }
-    if c == 108u32 {
-        let n = st.win_counts[st.active_ws]
-        if st.active_win[st.active_ws] + 1u64 < n {
-            st.active_win[st.active_ws] = st.active_win[st.active_ws] + 1u64
+    if alt && !ctrl && !shift && c >= 49u32 && c <= 57u32 {
+        let idx = (c - 49u32).to_u64()
+        if idx < st.ws_count {
+            st.active_ws = idx
         }
         return true
     }
     false
+}
+
+priv fn resolve_chrome_layout(st: port.herdr.HerdrState) -> ChromeLayout {
+    let has_sidebar = st.ws_count > 1u64
+    let has_topbar = st.win_counts[st.active_ws] > 1u64
+    if has_sidebar && has_topbar {
+        ChromeLayout.SidebarAndTopbar
+    } else if has_sidebar {
+        ChromeLayout.SidebarOnly
+    } else if has_topbar {
+        ChromeLayout.TopbarOnly
+    } else {
+        ChromeLayout.Hidden
+    }
 }
 
 priv fn resolve_surface_mode(bg_opacity: f32) -> SurfaceMode {
@@ -308,43 +353,20 @@ priv fn compute_sidebar_w(win_w: f32) -> f32 {
     w
 }
 
-/// Pushes this frame's chrome (sidebar + tab bar) into `ctx.chrome_cmds`
-/// in full-window coordinates `(0, 0)..(window_width, window_height)`.
-priv fn paint(mut ctx: port.hot_plugins.paint.TickCtx, st: port.herdr.HerdrState) {
-    let info = ctx.info
-    let cell_w = if info.cell_width > 0.0 { info.cell_width } else { 8.6 }
-    let cell_h = if info.cell_height > 0.0 { info.cell_height } else { 21.0 }
-    let win_w = if info.window_width > 0.0 { info.window_width } else { info.cols.to_f32() * cell_w }
-    let win_h = if info.window_height > 0.0 { info.window_height } else { info.rows.to_f32() * cell_h }
-    if win_w < 80.0 || win_h < 60.0 {
-        return
-    }
-
-    let mode = resolve_surface_mode(info.bg_opacity)
-    let pal = build_palette(info.bg_color, info.fg_color, mode)
-    let sidebar_w = compute_sidebar_w(win_w)
-    let topbar_w = win_w - sidebar_w
-
-    // 1. Backdrops (emitted ONLY in Solid mode; in Transparent mode the host
-    //    terminal background already provides exact bg_color + bg_opacity).
+priv fn paint_sidebar(mut ctx: port.hot_plugins.paint.TickCtx, st: port.herdr.HerdrState, pal: Palette, sidebar_w: f32, win_h: f32) {
     if pal.has_panel_fill {
         ctx.chrome_cmds.push(port.hot_plugins.paint.PaintCmd.Rect {
             x: 0.0, y: 0.0, w: sidebar_w, h: win_h, color: pal.panel_bg,
         })
-        ctx.chrome_cmds.push(port.hot_plugins.paint.PaintCmd.Rect {
-            x: sidebar_w, y: 0.0, w: topbar_w, h: TOPBAR_H, color: pal.panel_bg,
-        })
     }
-
-    // 2. Architectural 1pt hairlines: continuous 40pt top chrome divider + sidebar seam.
     ctx.chrome_cmds.push(port.hot_plugins.paint.PaintCmd.Rect {
         x: sidebar_w - 1.0, y: 0.0, w: 1.0, h: win_h, color: pal.divider,
     })
     ctx.chrome_cmds.push(port.hot_plugins.paint.PaintCmd.Rect {
-        x: 0.0, y: TOPBAR_H - 1.0, w: win_w, h: 1.0, color: pal.divider,
+        x: 0.0, y: TOPBAR_H - 1.0, w: sidebar_w, h: 1.0, color: pal.divider,
     })
 
-    // 3. Sidebar header (aligned to TOPBAR_H = 40pt).
+    // Sidebar header (aligned to TOPBAR_H = 40pt).
     ctx.chrome_cmds.push(port.hot_plugins.paint.PaintCmd.RoundedRect {
         x: 14.0, y: 16.0, w: 8.0, h: 8.0,
         color: pal.accent, radius: 2.5, border_w: 0.0, border_color: 0u32,
@@ -371,7 +393,7 @@ priv fn paint(mut ctx: port.hot_plugins.paint.TickCtx, st: port.herdr.HerdrState
         })
     }
 
-    // 4. Section heading.
+    // Section heading.
     let inner_w = sidebar_w - 28.0
     if inner_w < 20.0 { inner_w = 20.0 }
     ctx.chrome_cmds.push(port.hot_plugins.paint.PaintCmd.StyledText {
@@ -379,7 +401,7 @@ priv fn paint(mut ctx: port.hot_plugins.paint.TickCtx, st: port.herdr.HerdrState
         text: "ESPACIOS", color: pal.text_muted, font_size: 10.5,
     })
 
-    // 5. Workspace cards (clipped cleanly above the footer).
+    // Workspace cards (clipped cleanly above the footer).
     let show_footer = win_h >= 220.0
     let footer_y = win_h - FOOTER_H
     let list_max_y = if show_footer { footer_y - 10.0 } else { win_h - 10.0 }
@@ -445,35 +467,45 @@ priv fn paint(mut ctx: port.hot_plugins.paint.TickCtx, st: port.herdr.HerdrState
         }
     }
 
-    // 6. Bottom shortcut footer.
+    // Bottom shortcut footer.
     if show_footer {
         ctx.chrome_cmds.push(port.hot_plugins.paint.PaintCmd.Rect {
             x: 12.0, y: footer_y, w: sidebar_w - 24.0, h: 1.0, color: pal.divider,
         })
-        let hint1 = if inner_w >= 145.0 { "Alt+N  nuevo espacio" } else { "Alt+N espacio" }
-        let hint2 = if inner_w >= 145.0 { "Alt+T  nueva ventana" } else { "Alt+T ventana" }
-        let hint3 = if inner_w >= 145.0 { "Alt+W  cerrar · Alt+←/→" } else { "Alt+W cerrar" }
+        let hint1 = if inner_w >= 175.0 { "Ctrl+Alt+T   nuevo espacio" } else { "Ctrl+Alt+T espacio" }
+        let hint2 = if inner_w >= 175.0 { "Ctrl+Shift+T nueva ventana" } else { "Ctrl+Shift+T ventana" }
+        let hint3 = if inner_w >= 175.0 { "Ctrl+W  cerrar · Alt+←/→" } else { "Ctrl+W cerrar" }
         ctx.chrome_cmds.push(port.hot_plugins.paint.PaintCmd.StyledText {
             x: 14.0, y: footer_y + 10.0, w: inner_w, h: 16.0,
-            text: hint1, color: pal.text_muted, font_size: 10.5,
+            text: hint1, color: pal.text_muted, font_size: 10.0,
         })
         ctx.chrome_cmds.push(port.hot_plugins.paint.PaintCmd.StyledText {
             x: 14.0, y: footer_y + 27.0, w: inner_w, h: 16.0,
-            text: hint2, color: pal.text_muted, font_size: 10.5,
+            text: hint2, color: pal.text_muted, font_size: 10.0,
         })
         ctx.chrome_cmds.push(port.hot_plugins.paint.PaintCmd.StyledText {
             x: 14.0, y: footer_y + 44.0, w: inner_w, h: 16.0,
-            text: hint3, color: pal.text_muted, font_size: 10.5,
+            text: hint3, color: pal.text_muted, font_size: 10.0,
         })
     }
+}
 
-    // 7. Top window tab bar (right of the sidebar).
+priv fn paint_topbar(mut ctx: port.hot_plugins.paint.TickCtx, st: port.herdr.HerdrState, pal: Palette, topbar_x: f32, topbar_w: f32, win_w: f32) {
+    if pal.has_panel_fill {
+        ctx.chrome_cmds.push(port.hot_plugins.paint.PaintCmd.Rect {
+            x: topbar_x, y: 0.0, w: topbar_w, h: TOPBAR_H, color: pal.panel_bg,
+        })
+    }
+    ctx.chrome_cmds.push(port.hot_plugins.paint.PaintCmd.Rect {
+        x: topbar_x, y: TOPBAR_H - 1.0, w: topbar_w, h: 1.0, color: pal.divider,
+    })
+
     let n = st.win_counts[st.active_ws]
     let act = st.active_win[st.active_ws]
-    let show_new_pill = topbar_w >= 180.0
-    let new_pill_w: f32 = 68.0
+    let show_new_pill = topbar_w >= 220.0
+    let new_pill_w: f32 = 104.0
     let new_pill_x = win_w - 10.0 - new_pill_w
-    let tabs_left = sidebar_w + 10.0
+    let tabs_left = topbar_x + 10.0
     let tabs_right = if show_new_pill { new_pill_x - 8.0 } else { win_w - 10.0 }
     let avail_w = tabs_right - tabs_left
     let tab_y: f32 = 7.0
@@ -528,8 +560,39 @@ priv fn paint(mut ctx: port.hot_plugins.paint.TickCtx, st: port.herdr.HerdrState
             border_w: 1.0, border_color: pal.badge_border,
         })
         ctx.chrome_cmds.push(port.hot_plugins.paint.PaintCmd.StyledText {
-            x: new_pill_x + 10.0, y: tab_y + 6.0, w: new_pill_w - 14.0, h: 16.0,
-            text: "+ Alt+T", color: pal.text_muted, font_size: 11.0,
+            x: new_pill_x + 8.0, y: tab_y + 6.5, w: new_pill_w - 12.0, h: 16.0,
+            text: "+ Ctrl+Shift+T", color: pal.text_muted, font_size: 10.5,
         })
+    }
+}
+
+/// Pushes this frame's on-demand chrome into `ctx.chrome_cmds`
+/// in full-window coordinates `(0, 0)..(window_width, window_height)`.
+priv fn paint(mut ctx: port.hot_plugins.paint.TickCtx, st: port.herdr.HerdrState) {
+    let layout = resolve_chrome_layout(st)
+    if layout is .Hidden {
+        return
+    }
+    let info = ctx.info
+    let cell_w = if info.cell_width > 0.0 { info.cell_width } else { 8.6 }
+    let cell_h = if info.cell_height > 0.0 { info.cell_height } else { 21.0 }
+    let win_w = if info.window_width > 0.0 { info.window_width } else { info.cols.to_f32() * cell_w }
+    let win_h = if info.window_height > 0.0 { info.window_height } else { info.rows.to_f32() * cell_h }
+    if win_w < 80.0 || win_h < 60.0 {
+        return
+    }
+
+    let mode = resolve_surface_mode(info.bg_opacity)
+    let pal = build_palette(info.bg_color, info.fg_color, mode)
+    let sidebar_w = compute_sidebar_w(win_w)
+
+    match layout {
+        .Hidden => {},
+        .TopbarOnly => paint_topbar(mut ctx, st, pal, 0.0, win_w, win_w),
+        .SidebarOnly => paint_sidebar(mut ctx, st, pal, sidebar_w, win_h),
+        .SidebarAndTopbar => {
+            paint_sidebar(mut ctx, st, pal, sidebar_w, win_h)
+            paint_topbar(mut ctx, st, pal, sidebar_w, win_w - sidebar_w, win_w)
+        },
     }
 }

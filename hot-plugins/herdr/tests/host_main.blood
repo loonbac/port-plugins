@@ -1,20 +1,20 @@
 //! Test driver copied over the demo host by test.sh: publishes a
 //! FrameInfo into a paint box like the window does, ticks `herdr`,
 //! and verifies:
-//! 1. Transparent mode (`bg_opacity < 1.0`): draws into `chrome_cmds`
-//!    only (`cmds` empty, `hide_cursor == false`), emits NO full-height
-//!    opaque backdrop rect over the sidebar/topbar (sharing the exact
-//!    terminal background & transparency), and paints translucent
-//!    `RoundedRect` cards/tabs (`alpha < 255`).
-//! 2. Solid mode (`bg_opacity == 1.0`): emits solid (`alpha == 255`)
-//!    sidebar & topbar backdrop rects matching `info.bg_color` exactly,
-//!    with solid cards/tabs.
-//! 3. Real pitch-black solid background (`0xFF000000`): preserves real
-//!    black instead of falling back to a hardcoded default.
-//! 4. Alt-key logic (`Alt+N`, `Alt+T`, `Alt+2`, `Alt+Right`, `Alt+Left`,
-//!    `Alt+W`, plain `'x'` pass): exact consume/pass decisions and
-//!    chrome command count changes.
-//! 5. Compact window bounds (`420x240`): no card collides with footer
+//! 1. Initial state (`ws_count=1, win_count=1` -> `Hidden`):
+//!    emits ZERO `chrome_cmds`, ZERO `cmds`, `hide_cursor == false`.
+//! 2. `Ctrl+Shift+T` (`TopbarOnly`, `ws_count=1, win_count=2`):
+//!    shows ONLY the top tab bar across full window width (`x=0, w=1200, h=40`),
+//!    no sidebar; verified in Transparent (no solid backdrop) and Solid modes.
+//! 3. `Ctrl+W` returns to `Hidden` (`chrome_cmds == 0`), and a second `Ctrl+W`
+//!    on a single-window workspace passes through (`decision == 0`).
+//! 4. `Ctrl+Alt+T` (`SidebarOnly`, `ws_count=2, win_count=1`):
+//!    shows ONLY the left sidebar (`w=236, h=800`, `max_right <= 236`), no topbar;
+//!    verified in Transparent, Solid (`0xFF12151C`), and real black (`0xFF000000`).
+//! 5. `Ctrl+Shift+T` again (`SidebarAndTopbar`, `ws_count=2, win_count=2`):
+//!    shows BOTH sidebar and topbar (`x=236..1200`), plus `Alt+Left`/`Alt+Right`,
+//!    `Alt+1`/`Alt+2`, and passes through plain `'x'`, `Alt+N`, `Alt+T`.
+//! 6. Compact window bounds (`420x240`): no card collides with footer
 //!    and no element exceeds `window_width`.
 //! Exits 0 only when every assertion passes.
 
@@ -28,6 +28,8 @@ priv struct DrainStats {
     pub has_solid_topbar_bg: bool
     pub sidebar_bg_color: u32
     pub sidebar_w: u32
+    pub topbar_x: u32
+    pub topbar_w: u32
     pub topbar_h: u32
     pub rounded_count: u64
     pub translucent_rounded: u64
@@ -47,6 +49,8 @@ priv fn drain(paint_box: u64, win_h: f32) -> DrainStats {
         has_solid_topbar_bg: false,
         sidebar_bg_color: 0u32,
         sidebar_w: 0u32,
+        topbar_x: 0u32,
+        topbar_w: 0u32,
         topbar_h: 0u32,
         rounded_count: 0u64,
         translucent_rounded: 0u64,
@@ -67,8 +71,10 @@ priv fn drain(paint_box: u64, win_h: f32) -> DrainStats {
                     st.sidebar_bg_color = color
                     st.sidebar_w = w.to_u32()
                 }
-                if a == 255u32 && x >= 100.0 && y == 0.0 && w >= 100.0 && h >= 30.0 && h <= 50.0 {
+                if a == 255u32 && y == 0.0 && w >= 100.0 && h >= 30.0 && h <= 50.0 {
                     st.has_solid_topbar_bg = true
+                    st.topbar_x = x.to_u32()
+                    st.topbar_w = w.to_u32()
                     st.topbar_h = h.to_u32()
                 }
             }
@@ -139,100 +145,142 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio } {
                     cmds: empty, info: info, hide_cursor: false, chrome_cmds: empty_chrome,
                 }
                 let paint_box = std.hot.box_new<port.hot_plugins.paint.TickCtx>(move ctx0)
+                let ctrl = 1u64 << 24u64
+                let alt = 1u64 << 25u64
+                let shift = 1u64 << 26u64
+                let named = 1u64 << 21u64
 
-                // 1. Transparent mode (bg_opacity = 0.85)
+                // 1. Initial launch: 1 workspace, 1 tab -> Hidden (zero chrome!)
                 let _ = p.call_hook(1u64, paint_box)
-                let trans = drain(paint_box, 800.0)
-                let ok_trans = trans.cmds_len == 0u64
-                    && !trans.hide_cursor
-                    && trans.chrome_len > 10u64
-                    && !trans.has_solid_sidebar_bg
-                    && !trans.has_solid_topbar_bg
-                    && trans.translucent_rounded >= 4u64
-                    && trans.styled_text_count >= 8u64
-                    && trans.max_right <= 1200u32
+                let hidden0 = drain(paint_box, 800.0)
+                let ok_hidden0 = hidden0.cmds_len == 0u64
+                    && hidden0.chrome_len == 0u64
+                    && !hidden0.hide_cursor
 
-                // 2. Solid mode (bg_opacity = 1.0, bg_color = 0xFF12151C)
+                // 2. Ctrl+Shift+T (uppercase 'T'=84) -> TopbarOnly (no sidebar!)
+                let dec_win1 = p.call_hook(2u64, ctrl | shift | 84u64)
+                let _ = p.call_hook(1u64, paint_box)
+                let top_trans = drain(paint_box, 800.0)
                 set_appearance(paint_box, 1200.0, 800.0, 0xFF12151Cu32, 0xFFE6EDF3u32, 1.0)
                 let _ = p.call_hook(1u64, paint_box)
-                let solid = drain(paint_box, 800.0)
-                let ok_solid = solid.cmds_len == 0u64
-                    && !solid.hide_cursor
-                    && solid.has_solid_sidebar_bg
-                    && solid.has_solid_topbar_bg
-                    && solid.sidebar_bg_color == 0xFF12151Cu32
-                    && solid.sidebar_w == 236u32
-                    && solid.topbar_h == 40u32
-                    && solid.translucent_rounded == 0u64
-                    && solid.solid_rounded >= 4u64
-                    && solid.max_right <= 1200u32
+                let top_solid = drain(paint_box, 800.0)
+                let ok_topbar_only = ((dec_win1 >> 32u64) & 0xFFFF_FFFFu64) == 1u64
+                    && top_trans.chrome_len > 0u64
+                    && !top_trans.has_solid_sidebar_bg
+                    && !top_trans.has_solid_topbar_bg
+                    && top_trans.translucent_rounded >= 2u64
+                    && !top_solid.has_solid_sidebar_bg
+                    && top_solid.has_solid_topbar_bg
+                    && top_solid.topbar_x == 0u32
+                    && top_solid.topbar_w == 1200u32
+                    && top_solid.topbar_h == 40u32
+                    && top_solid.translucent_rounded == 0u64
 
-                // 3. Real pitch-black solid background (0xFF000000)
+                // 3. Ctrl+W closes tab #2 -> back to Hidden; second Ctrl+W passes through
+                let dec_w1 = p.call_hook(2u64, ctrl | 119u64)
+                let _ = p.call_hook(1u64, paint_box)
+                let hidden1 = drain(paint_box, 800.0)
+                let dec_w2 = p.call_hook(2u64, ctrl | 119u64)
+                let ok_close_hide = ((dec_w1 >> 32u64) & 0xFFFF_FFFFu64) == 1u64
+                    && hidden1.chrome_len == 0u64
+                    && ((dec_w2 >> 32u64) & 0xFFFF_FFFFu64) == 0u64
+
+                // 4. Ctrl+Alt+T -> SidebarOnly (2 workspaces, 1 tab -> no topbar!)
+                set_appearance(paint_box, 1200.0, 800.0, 0xFF0D0D0Eu32, 0xFFE6EDF3u32, 0.85)
+                let dec_ws = p.call_hook(2u64, ctrl | alt | 116u64)
+                let _ = p.call_hook(1u64, paint_box)
+                let side_trans = drain(paint_box, 800.0)
+                set_appearance(paint_box, 1200.0, 800.0, 0xFF12151Cu32, 0xFFE6EDF3u32, 1.0)
+                let _ = p.call_hook(1u64, paint_box)
+                let side_solid = drain(paint_box, 800.0)
                 set_appearance(paint_box, 1200.0, 800.0, 0xFF000000u32, 0xFFFFFFFFu32, 1.0)
                 let _ = p.call_hook(1u64, paint_box)
-                let black = drain(paint_box, 800.0)
-                let ok_black = black.has_solid_sidebar_bg && black.sidebar_bg_color == 0xFF000000u32
+                let side_black = drain(paint_box, 800.0)
+                let ok_sidebar_only = ((dec_ws >> 32u64) & 0xFFFF_FFFFu64) == 1u64
+                    && side_trans.chrome_len > 8u64
+                    && !side_trans.has_solid_sidebar_bg
+                    && side_trans.max_right <= 236u32
+                    && side_trans.translucent_rounded >= 2u64
+                    && side_solid.has_solid_sidebar_bg
+                    && !side_solid.has_solid_topbar_bg
+                    && side_solid.sidebar_bg_color == 0xFF12151Cu32
+                    && side_solid.sidebar_w == 236u32
+                    && side_solid.max_right <= 236u32
+                    && side_solid.translucent_rounded == 0u64
+                    && side_black.has_solid_sidebar_bg
+                    && side_black.sidebar_bg_color == 0xFF000000u32
 
-                // 4. Keyboard actions (Alt+N, Alt+T, Alt+W, Alt+Right, Alt+Left, Alt+2, plain 'x')
-                set_appearance(paint_box, 1200.0, 800.0, 0xFF0D0D0Eu32, 0xFFE6EDF3u32, 0.85)
+                // 5. Ctrl+Shift+T while in workspace #2 -> SidebarAndTopbar
+                set_appearance(paint_box, 1200.0, 800.0, 0xFF12151Cu32, 0xFFE6EDF3u32, 1.0)
+                let dec_win2 = p.call_hook(2u64, ctrl | shift | 116u64)
                 let _ = p.call_hook(1u64, paint_box)
-                let base_k = drain(paint_box, 800.0)
-                let alt = 1u64 << 25u64
-                let named = 1u64 << 21u64
-                let dec_n = p.call_hook(2u64, alt | 110u64)
-                let _ = p.call_hook(1u64, paint_box)
-                let after_n = drain(paint_box, 800.0)
-                let dec_t = p.call_hook(2u64, alt | 116u64)
-                let _ = p.call_hook(1u64, paint_box)
-                let after_t = drain(paint_box, 800.0)
+                let both_solid = drain(paint_box, 800.0)
                 let dec_left = p.call_hook(2u64, alt | named | 11u64)
                 let dec_right = p.call_hook(2u64, alt | named | 12u64)
-                let dec_w = p.call_hook(2u64, alt | 119u64)
+                // Alt+1 switches to workspace #1 (which still has only 1 tab -> SidebarOnly!)
+                let dec_1 = p.call_hook(2u64, alt | 49u64)
                 let _ = p.call_hook(1u64, paint_box)
-                let after_w = drain(paint_box, 800.0)
+                let ws1_side = drain(paint_box, 800.0)
+                // Alt+2 switches back to workspace #2 (2 tabs -> SidebarAndTopbar!)
                 let dec_2 = p.call_hook(2u64, alt | 50u64)
-                let _ = p.call_hook(1u64, paint_box)
-                let after_2 = drain(paint_box, 800.0)
                 let dec_x = p.call_hook(2u64, 120u64)
+                let dec_alt_n = p.call_hook(2u64, alt | 110u64)
+                let dec_alt_t = p.call_hook(2u64, alt | 116u64)
+                let ok_both_keys = ((dec_win2 >> 32u64) & 0xFFFF_FFFFu64) == 1u64
+                    && both_solid.has_solid_sidebar_bg
+                    && both_solid.has_solid_topbar_bg
+                    && both_solid.topbar_x == 236u32
+                    && both_solid.topbar_w == 964u32
+                    && both_solid.max_right <= 1200u32
+                    && ((dec_left >> 32u64) & 0xFFFF_FFFFu64) == 1u64
+                    && ((dec_right >> 32u64) & 0xFFFF_FFFFu64) == 1u64
+                    && ((dec_1 >> 32u64) & 0xFFFF_FFFFu64) == 1u64
+                    && ws1_side.has_solid_sidebar_bg
+                    && !ws1_side.has_solid_topbar_bg
+                    && ((dec_2 >> 32u64) & 0xFFFF_FFFFu64) == 1u64
+                    && ((dec_x >> 32u64) & 0xFFFF_FFFFu64) == 0u64
+                    && ((dec_alt_n >> 32u64) & 0xFFFF_FFFFu64) == 0u64
+                    && ((dec_alt_t >> 32u64) & 0xFFFF_FFFFu64) == 0u64
 
-                let dn = (dec_n >> 32u64) & 0xFFFF_FFFFu64
-                let dt = (dec_t >> 32u64) & 0xFFFF_FFFFu64
-                let dl = (dec_left >> 32u64) & 0xFFFF_FFFFu64
-                let dr = (dec_right >> 32u64) & 0xFFFF_FFFFu64
-                let dw = (dec_w >> 32u64) & 0xFFFF_FFFFu64
-                let d2 = (dec_2 >> 32u64) & 0xFFFF_FFFFu64
-                let dx = (dec_x >> 32u64) & 0xFFFF_FFFFu64
-                let ok_keys = dn == 1u64 && dt == 1u64 && dl == 1u64 && dr == 1u64
-                    && dw == 1u64 && d2 == 1u64 && dx == 0u64
-                    && after_n.chrome_len > base_k.chrome_len
-                    && after_t.chrome_len > after_n.chrome_len
-                    && after_w.chrome_len == after_n.chrome_len
-                    && after_2.chrome_len == after_n.chrome_len
-
-                // 5. Compact window bounds (420x240): cards stay above footer (240 - 68 = 172)
+                // 6. Compact window bounds (420x240) in SidebarAndTopbar
                 set_appearance(paint_box, 420.0, 240.0, 0xFF0D0D0Eu32, 0xFFE6EDF3u32, 1.0)
                 let _ = p.call_hook(1u64, paint_box)
                 let compact = drain(paint_box, 240.0)
                 let ok_bounds = compact.max_right <= 420u32 && compact.max_card_bottom <= 162u32
 
-                let out = "trans="
-                out.push_u64(if ok_trans { 1u64 } else { 0u64 })
-                out.push(" solid=")
-                out.push_u64(if ok_solid { 1u64 } else { 0u64 })
-                out.push(" black=")
-                out.push_u64(if ok_black { 1u64 } else { 0u64 })
-                out.push(" keys=")
-                out.push_u64(if ok_keys { 1u64 } else { 0u64 })
+                // 7. Ctrl+W cascade: close tab #2 -> SidebarOnly, then close workspace #2 -> Hidden
+                set_appearance(paint_box, 1200.0, 800.0, 0xFF0D0D0Eu32, 0xFFE6EDF3u32, 0.85)
+                let dec_cw_tab = p.call_hook(2u64, ctrl | 119u64)
+                let _ = p.call_hook(1u64, paint_box)
+                let after_cw_tab = drain(paint_box, 800.0)
+                let dec_cw_ws = p.call_hook(2u64, ctrl | 119u64)
+                let _ = p.call_hook(1u64, paint_box)
+                let after_cw_ws = drain(paint_box, 800.0)
+                let dec_cw_last = p.call_hook(2u64, ctrl | 119u64)
+                let ok_cascade = ((dec_cw_tab >> 32u64) & 0xFFFF_FFFFu64) == 1u64
+                    && after_cw_tab.chrome_len > 0u64 && after_cw_tab.max_right <= 236u32
+                    && ((dec_cw_ws >> 32u64) & 0xFFFF_FFFFu64) == 1u64
+                    && after_cw_ws.chrome_len == 0u64
+                    && ((dec_cw_last >> 32u64) & 0xFFFF_FFFFu64) == 0u64
+
+                let out = "h0="
+                out.push_u64(if ok_hidden0 { 1u64 } else { 0u64 })
+                out.push(" top=")
+                out.push_u64(if ok_topbar_only { 1u64 } else { 0u64 })
+                out.push(" ch=")
+                out.push_u64(if ok_close_hide { 1u64 } else { 0u64 })
+                out.push(" side=")
+                out.push_u64(if ok_sidebar_only { 1u64 } else { 0u64 })
+                out.push(" both=")
+                out.push_u64(if ok_both_keys { 1u64 } else { 0u64 })
                 out.push(" bounds=")
                 out.push_u64(if ok_bounds { 1u64 } else { 0u64 })
-                out.push(" n_trans=")
-                out.push_u64(trans.chrome_len)
-                out.push(" n_solid=")
-                out.push_u64(solid.chrome_len)
+                out.push(" casc=")
+                out.push_u64(if ok_cascade { 1u64 } else { 0u64 })
                 out.push("\n")
                 std.sys.Stdio.write_out(std.bytes.of_str(out).view_of()) ?? return 5u8
 
-                if ok_trans && ok_solid && ok_black && ok_keys && ok_bounds { 0u8 } else { 1u8 }
+                if ok_hidden0 && ok_topbar_only && ok_close_hide && ok_sidebar_only && ok_both_keys && ok_bounds && ok_cascade { 0u8 } else { 1u8 }
             }
         }
     }

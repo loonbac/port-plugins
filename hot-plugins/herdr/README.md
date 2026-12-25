@@ -42,19 +42,24 @@ Con ese bloque activo, la grilla del PTY, el texto, las imágenes kitty
 ratón nacen desplazados a la derecha del sidebar y debajo de la barra
 de pestañas sin solaparse.
 
+## Visibilidad bajo demanda (`ChromeLayout`)
+
+- Al abrir la terminal (1 espacio, 1 ventana): **no se dibuja ningún panel** (`Hidden`).
+- Al abrir una nueva ventana con `Ctrl+Shift+T`: aparece **solo la barra superior** de pestañas (`TopbarOnly`).
+- Al abrir un nuevo workspace con `Ctrl+Alt+T`: aparece **el panel lateral izquierdo** (`SidebarOnly`, o `SidebarAndTopbar` si ese workspace tiene más de 1 ventana).
+- Al cerrar ventanas/workspaces con `Ctrl+W` hasta volver a 1, los paneles se ocultan automáticamente.
+
 ## Teclas
 
 | Tecla | Acción |
 |---|---|
-| `Alt+N` | Nuevo workspace (máx. 9), queda activo |
+| `Ctrl+Alt+T` | Nuevo workspace (máx. 9), queda activo |
 | `Alt+1..9` | Cambiar a ese workspace |
-| `Alt+T` | Nueva ventana en el workspace activo (máx. 9) |
-| `Alt+W` | Cerrar ventana activa (el workspace conserva ≥1) |
-| `Alt+Right` / `Alt+L` | Ventana siguiente |
-| `Alt+Left` / `Alt+H` | Ventana anterior |
+| `Ctrl+Shift+T` | Nueva ventana en el workspace activo (máx. 9) |
+| `Ctrl+W` | Cerrar ventana activa; si era la única del workspace y hay > 1 workspaces, cierra ese workspace; en la última ventana del último workspace pasa a la PTY |
+| `Alt+Right` / `Alt+Left` | Ventana siguiente / anterior |
 
-Todas consumen el chord (no llega a la PTY); el resto de las teclas
-pasa intacto.
+Todas consumen el chord cuando aplican; el resto de las teclas pasa intacto a la PTY.
 
 ## Build y test
 
@@ -66,9 +71,10 @@ pasa intacto.
 ## Alcance y límites
 
 - Los nombres son índices (`Espacio N`, `Ventana N`): el host todavía
-  no publica datos de sesión (gap G2 en `../MIGRATION.md`), así que los
-  workspaces son listas del plugin —no crean sesiones PTY— y la franja
-  del panel se reserva mediante `appearance` (`padding_left` / `padding_top`)
-  en `config.md`.
+  no publica sesiones PTY independientes ni notificaciones `on_session_exit`
+  (gap G2 en `../MIGRATION.md`), así que cerrar pestañas/workspaces al
+  escribir `exit` en el shell requiere soporte multi-sesión en el host.
+  La franja de paneles se reserva mediante `appearance` (`padding_left` /
+  `padding_top`) en `config.md`.
 - `src/paint.blood` es copia textual del host con el mismo namespace
   (la caja es nominal: otro namespace revienta `hot_check`).
