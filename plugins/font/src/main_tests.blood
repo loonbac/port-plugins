@@ -1,0 +1,52 @@
+namespace font.main_tests
+
+test "los_valores_por_defecto_son_la_familia_de_port" {
+    let plugin = font.main.FontPlugin {}
+    let appearance = plugin.appearance()
+    assert appearance.font_family == .Some("FiraCode Nerd Font Mono")
+    assert appearance.font_size == .None
+}
+
+test "el_plugin_declara_apariencia_e_identidad" {
+    let plugin = font.main.FontPlugin {}
+    assert plugin.name() == "Font Configuration"
+    assert plugin.version() == "0.1.0"
+    let capabilities = plugin.capabilities()
+    assert capabilities.len() == 1
+    assert capabilities[0] == port.plugin_sdk.protocol.Capability.Appearance
+}
+
+test "la_configuracion_aplica_familia_y_tamano" {
+    let plugin = font.main.FontPlugin {}
+    let values: Map<str, str> = Map.new()
+    values.insert("family", "DejaVu Sans Mono")
+    values.insert("size", "13.5")
+    port.plugin_sdk.runtime.Plugin.configure(mut plugin, values)
+    let appearance = plugin.appearance()
+    assert appearance.font_family == .Some("DejaVu Sans Mono")
+    assert appearance.font_size == .Some(13.5)
+}
+
+test "un_tamano_invalido_no_cambia_el_tamano" {
+    let plugin = font.main.FontPlugin {}
+    let ok_values: Map<str, str> = Map.new()
+    ok_values.insert("size", "14")
+    port.plugin_sdk.runtime.Plugin.configure(mut plugin, ok_values)
+    let bad_values: Map<str, str> = Map.new()
+    bad_values.insert("size", "grande")
+    port.plugin_sdk.runtime.Plugin.configure(mut plugin, bad_values)
+    assert plugin.appearance().font_size == .Some(14.0)
+}
+
+test "el_wire_responde_hello_configure_hello" {
+    provide { std.sys.Stdio.Capture } {
+        std.sys.Stdio.Capture.feed_text("{\"t\":\"hello\",\"api\":1}\n{\"t\":\"configure\",\"values\":{\"family\":\"DejaVu Sans Mono\",\"size\":\"13.5\"}}\n{\"t\":\"hello\",\"api\":1}\n")
+        let _result = port.plugin_sdk.runtime.run(mut font.main.FontPlugin {})
+        let text = std.sys.Stdio.Capture.stdout_text() ?? ""
+        assert text.contains("\"font_family\":\"FiraCode Nerd Font Mono\"")
+        assert text.contains("\"font_size\":null")
+        assert text.contains("\"t\":\"ack\"")
+        assert text.contains("\"font_family\":\"DejaVu Sans Mono\"")
+        assert text.contains("\"font_size\":13.5")
+    }
+}

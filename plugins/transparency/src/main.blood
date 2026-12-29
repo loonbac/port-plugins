@@ -1,0 +1,71 @@
+//! Plugin de transparencia para PORT.
+//!
+//! Controla la opacidad del fondo de la ventana para que compositores como
+//! Niri, Hyprland o Sway muestren el fondo o blur del escritorio.
+//!
+//! Es un paquete Blood: declara la capacidad `appearance` y la opacidad
+//! vigente en el `Ready` del protocolo `port.plugin_sdk`. PORT lo arranca,
+//! le envía la configuración con `Configure` y vuelve a leer su declaración
+//! (`Hello` → `Ready`) para aplicar el valor.
+
+namespace transparency.main
+
+/// Opacidad por defecto (85 %).
+pub const DEFAULT_OPACITY: f32 = 0.85
+
+/// Plugin que define la opacidad del fondo de la terminal.
+pub struct TransparencyPlugin {
+    pub opacity: f32 = DEFAULT_OPACITY
+}
+
+priv fn clamp_opacity(value: f32) -> f32 {
+    if value < 0.0 {
+        0.0
+    } else if value > 1.0 {
+        1.0
+    } else {
+        value
+    }
+}
+
+priv fn parse_config_f32(raw: str) -> Option<f32> {
+    let parsed: Option<f32> = try {
+        .Some(std.num.parse_f32(raw.trim())?)
+    } catch {
+        std.Malformed { .. } => .None,
+    }
+    parsed
+}
+
+impl port.plugin_sdk.runtime.Plugin for TransparencyPlugin {
+    fn name(p: Self) -> str { "Transparency" }
+
+    fn version(p: Self) -> str { "0.1.0" }
+
+    fn capabilities(p: Self) -> Vec<port.plugin_sdk.protocol.Capability> {
+        [port.plugin_sdk.protocol.Capability.Appearance]
+    }
+
+    fn appearance(p: Self) -> port.plugin_sdk.protocol.Appearance {
+        port.plugin_sdk.protocol.Appearance { opacity: .Some(p.opacity) }
+    }
+
+    /// Clave `opacity`: un valor ilegible se ignora y el válido se limita al
+    /// rango 0.0..=1.0.
+    fn configure(mut p: Self, values: Map<str, str>) {
+        match values.get_view("opacity") {
+            .Some(raw) => match parse_config_f32(raw) {
+                .Some(value) => {
+                    p.opacity = clamp_opacity(value)
+                }
+                .None => {}
+            },
+            .None => {}
+        }
+    }
+}
+
+pub fn main() -> u8 needs { std.sys.Stdio } {
+    port.plugin_sdk.runtime.serve(mut TransparencyPlugin {})
+    0
+}

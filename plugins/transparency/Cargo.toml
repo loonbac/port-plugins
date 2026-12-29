@@ -1,26 +1,19 @@
+# Manifiesto de instalación para `port plugin add`.
+#
+# El instalador de PORT lee este archivo (package.name/version,
+# [package.metadata.port] y el primer [[bin]].name) y compila el paquete con
+# `blood build` desde este directorio. No es un crate de Rust: no hay fuentes
+# .rs y el directorio está excluido del workspace (ver el Cargo.toml raíz).
 [package]
 name = "port-plugin-transparency"
-version.workspace = true
-edition.workspace = true
-license.workspace = true
+version = "0.1.0"
 description = "PORT Plugin: Transparencia y opacidad de ventana"
 
-# Cómo se registra el plugin al instalarlo. El `id` y la lista de `capabilities`
-# deben coincidir con lo que declara el binario al saludar; la prueba de
-# contrato lo comprueba.
+# Cómo se registra el plugin al instalarlo. El `id` y la lista de
+# `capabilities` deben coincidir con lo que declara el binario al saludar.
 [package.metadata.port]
 id = "transparency"
 capabilities = ["appearance"]
 
 [[bin]]
 name = "transparency"
-path = "src/main.rs"
-
-[dependencies]
-# Un plugin externo solo enlaza el SDK y serde_json: ni GPUI ni los internos de
-# PORT, para que instalarlo no obligue a recompilar la terminal.
-port-plugin-sdk = { workspace = true }
-serde_json = { workspace = true }
-
-[lints]
-workspace = true

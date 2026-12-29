@@ -1,0 +1,53 @@
+namespace transparency.main_tests
+
+priv fn configure_opacity(mut plugin: transparency.main.TransparencyPlugin, raw: str) {
+    let values: Map<str, str> = Map.new()
+    values.insert("opacity", raw.clone())
+    port.plugin_sdk.runtime.Plugin.configure(mut plugin, values)
+}
+
+test "la_opacidad_por_defecto_es_85_por_ciento" {
+    let plugin = transparency.main.TransparencyPlugin {}
+    assert plugin.appearance().opacity == .Some(0.85)
+}
+
+test "el_plugin_declara_apariencia_e_identidad" {
+    let plugin = transparency.main.TransparencyPlugin {}
+    assert plugin.name() == "Transparency"
+    assert plugin.version() == "0.1.0"
+    let capabilities = plugin.capabilities()
+    assert capabilities.len() == 1
+    assert capabilities[0] == port.plugin_sdk.protocol.Capability.Appearance
+}
+
+test "la_configuracion_aplica_la_opacidad" {
+    let plugin = transparency.main.TransparencyPlugin {}
+    configure_opacity(mut plugin, "0.70")
+    assert plugin.appearance().opacity == .Some(0.7)
+}
+
+test "la_configuracion_limita_la_opacidad_al_rango_valido" {
+    let plugin = transparency.main.TransparencyPlugin {}
+    configure_opacity(mut plugin, "1.5")
+    assert plugin.appearance().opacity == .Some(1.0)
+    configure_opacity(mut plugin, "-0.2")
+    assert plugin.appearance().opacity == .Some(0.0)
+}
+
+test "una_opacidad_invalida_no_cambia_el_valor" {
+    let plugin = transparency.main.TransparencyPlugin {}
+    configure_opacity(mut plugin, "no-es-un-numero")
+    assert plugin.appearance().opacity == .Some(0.85)
+}
+
+test "el_wire_responde_hello_configure_hello" {
+    provide { std.sys.Stdio.Capture } {
+        std.sys.Stdio.Capture.feed_text("{\"t\":\"hello\",\"api\":1}\n{\"t\":\"configure\",\"values\":{\"opacity\":\"0.7\"}}\n{\"t\":\"hello\",\"api\":1}\n")
+        let _result = port.plugin_sdk.runtime.run(mut transparency.main.TransparencyPlugin {})
+        let text = std.sys.Stdio.Capture.stdout_text() ?? ""
+        assert text.contains("\"t\":\"ready\"")
+        assert text.contains("\"opacity\":0.85")
+        assert text.contains("\"t\":\"ack\"")
+        assert text.contains("\"opacity\":0.7")
+    }
+}

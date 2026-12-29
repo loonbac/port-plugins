@@ -1,23 +1,33 @@
 # port-plugin-font
 
-Plugin de tienda que configura la tipografía de PORT: familia, tamaño y fuentes de
-respaldo preferidas. Corre como proceso aparte y enlaza solo el SDK.
+Plugin de tienda que configura la tipografía de PORT: familia y tamaño. Corre
+como proceso aparte y enlaza solo el SDK de Blood.
 
-## API pública
+## Paquete Blood
 
-`PLUGIN_ID = "font"`, `DEFAULT_FAMILY` y `FontPlugin` (implementa
-`port_plugin_sdk::runtime::Plugin`); `src/main.rs` solo arranca `serve`.
+- `package.blood`: manifiesto Blood (entry `font.main.main`, dependencia
+  `port_plugin_sdk` vendorizada en `vendor/port-plugin-sdk`).
+- `Cargo.toml`: solo metadatos para `port plugin add` (`[package.metadata.port]`
+  y `[[bin]].name`); no es un crate de Rust y está excluido del workspace.
+- `src/main.blood`: `FontPlugin` (`port.plugin_sdk.runtime.Plugin`) y
+  `DEFAULT_FAMILY`.
 
-## Qué puede importar
+## Instalación y desarrollo
 
-Solo `port_plugin_sdk` (`protocol`, `runtime`) y `serde_json`. Nada de GPUI ni de
-`port_plugin_api`: eso haría que el plugin dejara de ser instalable desde la tienda.
+- Instalar: `port plugin add loonbac/port-plugins#plugins/font` (usa una
+  rama/rev de este repo según la sintaxis de `port plugin add`).
+- Probar: `blood test` desde este directorio.
+- Compilar a mano: `blood build --release -o target/release/font`.
 
 ## Invariantes y dónde añadir
 
 - El saludo declara exactamente las capacidades de `[package.metadata.port]`
-  (`capabilities = ["appearance"]`); la prueba de contrato las compara.
-- Toda petición y su respuesta van por JSON Lines sobre stdio; `main.rs` no tiene
-  lógica.
+  (`capabilities = ["appearance"]`); las pruebas de `src/main_tests.blood` las
+  verifican.
+- Claves de configuración: `family` (tal cual llega; default
+  `FiraCode Nerd Font Mono`) y `size` (numérica; sin valor no se emite
+  `font_size`, y un valor ilegible conserva el anterior).
+- Las fuentes de respaldo de la versión Rust no se portan: nunca viajaron en
+  la `Appearance` del protocolo y el `Appearance` de Blood no tiene ese campo.
 - Opción nueva: en el bloque de configuración del plugin, con su prueba en
-  `src/lib.rs` o `tests/protocol.rs`.
+  `src/main_tests.blood`.

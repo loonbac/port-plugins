@@ -3,22 +3,34 @@
 Plugin de tienda dueño del tamaño de fuente vigente y de sus atajos: `Ctrl+=`,
 `Ctrl+-` y `Ctrl+0`, configurables.
 
-## API pública
+## Paquete Blood
 
-`PLUGIN_ID = "font-zoom"`, las constantes `DEFAULT_SIZE`, `DEFAULT_STEP`,
-`DEFAULT_MIN_SIZE`, `DEFAULT_MAX_SIZE`, `DEFAULT_ZOOM_*` y `FontZoomPlugin`
-(`port_plugin_sdk::runtime::Plugin`).
+- `package.blood`: manifiesto Blood (entry `font.zoom.main.main`, dependencia
+  `port_plugin_sdk` vendorizada en `vendor/port-plugin-sdk`).
+- `Cargo.toml`: solo metadatos para `port plugin add` (`[package.metadata.port]`
+  y `[[bin]].name`); no es un crate de Rust y está excluido del workspace.
+- `src/main.blood`: `FontZoomPlugin`, sus constantes `DEFAULT_*` y el loop del
+  plugin.
 
-## Qué puede importar
+## Instalación y desarrollo
 
-Solo `port_plugin_sdk` (`protocol`, `runtime`) y `serde_json`. Nada de GPUI ni de
-`port_plugin_api`.
+- Instalar: `port plugin add loonbac/port-plugins#plugins/font-zoom` (usa una
+  rama/rev de este repo según la sintaxis de `port plugin add`).
+- Probar: `blood test` desde este directorio.
+- Compilar a mano: `blood build --release -o target/release/font-zoom`.
 
 ## Invariantes y dónde añadir
 
 - El plugin resuelve sus propios atajos: los declara en el saludo y responde a
-  `zoom_in`, `zoom_out`, `reset` y `size`.
-- El tamaño se mantiene dentro de `[min_size, max_size]`; un tamaño fuera de rango
-  se limita, no se rechaza en silencio.
-- Atajo o acción nueva: en el saludo y el `invoke` del plugin, con su prueba en
-  `src/lib.rs` o `tests/protocol.rs`.
+  `zoom_in`, `zoom_out`, `reset` y `size` (con el tamaño como número JSON).
+- El tamaño se mantiene dentro de `[min_size, max_size]` al acercarse a los
+  límites; `reset` vuelve a `default_size`. Un tamaño fuera de rango se limita,
+  no se rechaza en silencio.
+- Claves de configuración, en este orden: `default_size`, `step`, `min_size`,
+  `max_size`, `key_zoom_in`, `key_zoom_out`, `key_reset`. Una plantilla de
+  atajo inválida (modificador desconocido o tecla vacía) conserva la anterior.
+- El loop no es `runtime.serve`: su `invoke` recibe el plugin en sólo lectura
+  y el zoom necesita mutar. `run` despacha a métodos `mut` sobre el módulo
+  `protocol` del SDK; ver el comentario en `src/main.blood`.
+- Atajo o acción nueva: en el saludo y en `FontZoomPlugin.act`, con su prueba
+  en `src/main_tests.blood`.

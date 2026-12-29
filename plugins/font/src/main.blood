@@ -1,0 +1,75 @@
+//! Plugin de configuración de fuente para PORT.
+//!
+//! Permite personalizar la familia de fuente y el tamaño de la terminal: lo
+//! publica en la capacidad `appearance` y PORT lo aplica al componer la
+//! interfaz.
+//!
+//! Es un paquete Blood: PORT lo arranca, le envía la configuración con
+//! `Configure` y vuelve a leer su declaración (`Hello` → `Ready`).
+//!
+//! Las fuentes de respaldo de la versión Rust sólo existían en el builder en
+//! proceso: el campo no viajó nunca en la `Appearance` del protocolo y el
+//! `Appearance` vigente de Blood tampoco tiene dónde ponerlas, así que no se
+//! portan.
+
+namespace font.main
+
+/// Familia tipográfica por defecto, la misma que asume PORT sin plugins.
+pub const DEFAULT_FAMILY: str = "FiraCode Nerd Font Mono"
+
+/// Plugin para configurar la tipografía de la terminal.
+pub struct FontPlugin {
+    pub family: str = DEFAULT_FAMILY
+    pub size: Option<f32> = .None
+}
+
+priv fn parse_config_f32(raw: str) -> Option<f32> {
+    let parsed: Option<f32> = try {
+        .Some(std.num.parse_f32(raw.trim())?)
+    } catch {
+        std.Malformed { .. } => .None,
+    }
+    parsed
+}
+
+impl port.plugin_sdk.runtime.Plugin for FontPlugin {
+    fn name(p: Self) -> str { "Font Configuration" }
+
+    fn version(p: Self) -> str { "0.1.0" }
+
+    fn capabilities(p: Self) -> Vec<port.plugin_sdk.protocol.Capability> {
+        [port.plugin_sdk.protocol.Capability.Appearance]
+    }
+
+    fn appearance(p: Self) -> port.plugin_sdk.protocol.Appearance {
+        port.plugin_sdk.protocol.Appearance {
+            font_family: .Some(p.family.clone()),
+            font_size: p.size,
+        }
+    }
+
+    /// Claves `family` (tal cual llega) y `size` (numérica; un valor ilegible
+    /// se ignora y conserva el tamaño anterior).
+    fn configure(mut p: Self, values: Map<str, str>) {
+        match values.get_view("family") {
+            .Some(raw) => {
+                p.family = raw.to_owned()
+            }
+            .None => {}
+        }
+        match values.get_view("size") {
+            .Some(raw) => match parse_config_f32(raw) {
+                .Some(value) => {
+                    p.size = .Some(value)
+                }
+                .None => {}
+            },
+            .None => {}
+        }
+    }
+}
+
+pub fn main() -> u8 needs { std.sys.Stdio } {
+    port.plugin_sdk.runtime.serve(mut FontPlugin {})
+    0
+}

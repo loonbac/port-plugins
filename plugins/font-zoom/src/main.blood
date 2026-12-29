@@ -1,0 +1,335 @@
+//! Plugin de zoom de fuente para PORT.
+//!
+//! Es dueño del tamaño de fuente vigente y de sus propios atajos: informa el
+//! tamaño por la apariencia y responde a `zoom_in`, `zoom_out`, `reset` y
+//! `size`. Las combinaciones que disparan esas acciones (`Ctrl+=`, `Ctrl+-`,
+//! `Ctrl+0`) se declaran en el saludo y son configurables desde el bloque de
+//! configuración del plugin.
+//!
+//! Es un paquete Blood, pero no usa `port.plugin_sdk.runtime.serve`: el
+//! `invoke` del trait `Plugin` recibe el plugin en borrow de sólo lectura y
+//! el zoom necesita mutar el tamaño. El loop de `run` despacha las acciones a
+//! métodos inherentes `mut` usando el módulo `protocol` del SDK. El resto del
+//! comportamiento (Ready, Configure) va por el trait como en los demás
+//! plugins.
+
+namespace font.zoom.main
+
+/// Tamaño de fuente por defecto, en puntos.
+pub const DEFAULT_SIZE: f32 = 14.0
+
+/// Paso de incremento/decremento por defecto, en puntos.
+pub const DEFAULT_STEP: f32 = 1.0
+
+/// Límites por defecto del tamaño de fuente.
+pub const DEFAULT_MIN_SIZE: f32 = 6.0
+pub const DEFAULT_MAX_SIZE: f32 = 72.0
+
+/// Plantillas de atajos por defecto, en el formato `modificador+tecla`.
+pub const DEFAULT_ZOOM_IN_KEY: str = "ctrl+="
+pub const DEFAULT_ZOOM_OUT_KEY: str = "ctrl+-"
+pub const DEFAULT_RESET_KEY: str = "ctrl+0"
+
+/// Plugin para zoom interactivo de tipografía.
+pub struct FontZoomPlugin {
+    pub base_size: f32 = DEFAULT_SIZE
+    pub current_size: f32 = DEFAULT_SIZE
+    pub step: f32 = DEFAULT_STEP
+    pub min_size: f32 = DEFAULT_MIN_SIZE
+    pub max_size: f32 = DEFAULT_MAX_SIZE
+    pub key_zoom_in: str = DEFAULT_ZOOM_IN_KEY
+    pub key_zoom_out: str = DEFAULT_ZOOM_OUT_KEY
+    pub key_reset: str = DEFAULT_RESET_KEY
+}
+
+priv fn parse_config_f32(raw: str) -> Option<f32> {
+    let parsed: Option<f32> = try {
+        .Some(std.num.parse_f32(raw.trim())?)
+    } catch {
+        std.Malformed { .. } => .None,
+    }
+    parsed
+}
+
+priv fn clamp_between(value: f32, min: f32, max: f32) -> f32 {
+    if value < min {
+        min
+    } else if value > max {
+        max
+    } else {
+        value
+    }
+}
+
+priv fn at_least(value: f32, floor: f32) -> f32 {
+    if value < floor { floor } else { value }
+}
+
+priv fn at_most(value: f32, ceiling: f32) -> f32 {
+    if value > ceiling { ceiling } else { value }
+}
+
+priv fn json_number(value: f32) -> std.json.Value {
+    std.json.Value.parse(std.text.show(value)) ?? std.json.Value.Null
+}
+
+/// Convierte una plantilla `ctrl+shift+=` en el [`Binding`] del protocolo.
+///
+/// La última parte es la tecla; las anteriores son modificadores. Devuelve
+/// `.None` si la plantilla está vacía o trae un modificador desconocido, para
+/// que una configuración inválida no borre un atajo ya válido.
+priv fn parse_binding(pattern: str, action: str) -> Option<port.plugin_sdk.protocol.Binding> {
+    let parts = pattern.split("+")
+    if parts.len() == 0 {
+        return .None
+    }
+    let last_index = parts.len() - 1
+    let key = parts[last_index].trim()
+    if key.is_empty() {
+        return .None
+    }
+    let ctrl = false
+    let alt = false
+    let shift = false
+    for i in 0..last_index {
+        match parts[i].trim().lower() {
+            "ctrl" => { ctrl = true }
+            "control" => { ctrl = true }
+            "alt" => { alt = true }
+            "shift" => { shift = true }
+            _ => return .None,
+        }
+    }
+    .Some(port.plugin_sdk.protocol.Binding {
+        key: key.clone(),
+        ctrl,
+        alt,
+        shift,
+        action: action.clone(),
+    })
+}
+
+pub fn FontZoomPlugin.set_size(mut p: FontZoomPlugin, size: f32) {
+    p.current_size = clamp_between(size, p.min_size, p.max_size)
+}
+
+pub fn FontZoomPlugin.zoom_in(mut p: FontZoomPlugin) -> f32 {
+    p.current_size = at_most(p.current_size + p.step, p.max_size)
+    p.current_size
+}
+
+pub fn FontZoomPlugin.zoom_out(mut p: FontZoomPlugin) -> f32 {
+    p.current_size = at_least(p.current_size - p.step, p.min_size)
+    p.current_size
+}
+
+pub fn FontZoomPlugin.reset_zoom(mut p: FontZoomPlugin) -> f32 {
+    p.current_size = p.base_size
+    p.current_size
+}
+
+/// Ejecuta una acción de zoom y devuelve el tamaño resultante como valor
+/// JSON, o `.None` si la acción no es de este plugin.
+pub fn FontZoomPlugin.act(mut p: FontZoomPlugin, action: str) -> Option<std.json.Value> {
+    match action {
+        "zoom_in" => .Some(json_number(p.zoom_in())),
+        "zoom_out" => .Some(json_number(p.zoom_out())),
+        "reset" => .Some(json_number(p.reset_zoom())),
+        "size" => .Some(json_number(p.current_size)),
+        _ => .None,
+    }
+}
+
+impl port.plugin_sdk.runtime.Plugin for FontZoomPlugin {
+    fn name(p: Self) -> str { "Font Zoom" }
+
+    fn version(p: Self) -> str { "0.1.0" }
+
+    fn capabilities(p: Self) -> Vec<port.plugin_sdk.protocol.Capability> {
+        [
+            port.plugin_sdk.protocol.Capability.Appearance
+            port.plugin_sdk.protocol.Capability.Input
+        ]
+    }
+
+    /// El plugin resuelve sus propios atajos: no pasa por servicios del
+    /// proceso de PORT, que no cruzan el límite del protocolo.
+    fn bindings(p: Self) -> Vec<port.plugin_sdk.protocol.Binding> {
+        let bindings: Vec<port.plugin_sdk.protocol.Binding> = []
+        match parse_binding(p.key_zoom_in, "zoom_in") {
+            .Some(binding) => bindings.push(binding),
+            .None => {}
+        }
+        match parse_binding(p.key_zoom_out, "zoom_out") {
+            .Some(binding) => bindings.push(binding),
+            .None => {}
+        }
+        match parse_binding(p.key_reset, "reset") {
+            .Some(binding) => bindings.push(binding),
+            .None => {}
+        }
+        bindings
+    }
+
+    fn appearance(p: Self) -> port.plugin_sdk.protocol.Appearance {
+        port.plugin_sdk.protocol.Appearance { font_size: .Some(p.current_size) }
+    }
+
+    /// Claves de tamaño (`default_size`, `step`, `min_size`, `max_size`) y de
+    /// atajos (`key_zoom_in`, `key_zoom_out`, `key_reset`), en ese orden.
+    /// Cada atajo sólo se reemplaza si la plantilla es válida.
+    fn configure(mut p: Self, values: Map<str, str>) {
+        match values.get_view("default_size") {
+            .Some(raw) => match parse_config_f32(raw) {
+                .Some(value) => {
+                    p.base_size = value
+                    p.set_size(value)
+                }
+                .None => {}
+            },
+            .None => {}
+        }
+        match values.get_view("step") {
+            .Some(raw) => match parse_config_f32(raw) {
+                .Some(value) => {
+                    p.step = value
+                }
+                .None => {}
+            },
+            .None => {}
+        }
+        match values.get_view("min_size") {
+            .Some(raw) => match parse_config_f32(raw) {
+                .Some(value) => {
+                    p.min_size = value
+                }
+                .None => {}
+            },
+            .None => {}
+        }
+        match values.get_view("max_size") {
+            .Some(raw) => match parse_config_f32(raw) {
+                .Some(value) => {
+                    p.max_size = value
+                }
+                .None => {}
+            },
+            .None => {}
+        }
+        match values.get_view("key_zoom_in") {
+            .Some(raw) => match parse_binding(raw, "zoom_in") {
+                .Some(_) => {
+                    p.key_zoom_in = raw.to_owned()
+                }
+                .None => {}
+            },
+            .None => {}
+        }
+        match values.get_view("key_zoom_out") {
+            .Some(raw) => match parse_binding(raw, "zoom_out") {
+                .Some(_) => {
+                    p.key_zoom_out = raw.to_owned()
+                }
+                .None => {}
+            },
+            .None => {}
+        }
+        match values.get_view("key_reset") {
+            .Some(raw) => match parse_binding(raw, "reset") {
+                .Some(_) => {
+                    p.key_reset = raw.to_owned()
+                }
+                .None => {}
+            },
+            .None => {}
+        }
+    }
+
+    // `invoke` no se implementa a propósito: el trait lo recibe en borrow de
+    // sólo lectura y no puede mutar el tamaño. El loop de `run` despacha las
+    // acciones a FontZoomPlugin.act.
+}
+
+priv fn write_reply(
+    mut writer: std.io.StdoutWriter,
+    reply: port.plugin_sdk.protocol.PluginReply,
+) -> bool needs { std.sys.Stdio } {
+    let line = port.plugin_sdk.protocol.encode_plugin_reply(reply)
+    let ok: bool = try {
+        writer.write_str(line)?
+        writer.write_str("\n")?
+        writer.flush()?
+        true
+    } catch {
+        std.sys.IoError { .. } => false,
+    }
+    ok
+}
+
+priv fn next_input_line(
+    mut reader: std.io.StdinLineReader,
+) -> Option<str> needs { std.sys.Stdio } {
+    let line: Option<str> = try {
+        reader.next_line()?
+    } catch {
+        std.sys.IoError { .. } => .None,
+        std.Malformed { .. } => .None,
+        std.io.TooLong { .. } => .None,
+    }
+    line
+}
+
+/// Loop del plugin hasta que PORT cierra la conexión. Es el mismo protocolo
+/// que `port.plugin_sdk.runtime.run`, con las acciones despachadas a métodos
+/// `mut` del plugin.
+pub fn run(mut plugin: FontZoomPlugin) needs { std.sys.Stdio } {
+    let reader = std.io.StdinLineReader.new(std.io.Options.default())
+    let writer = std.io.StdoutWriter.new()
+    loop (_tick: bool = false) {
+        let .Some(line) = next_input_line(mut reader) else { return }
+        if line.trim().is_empty() {
+            continue(true)
+        }
+        let .Some(request) = port.plugin_sdk.protocol.decode_host_request(line) else {
+            continue(true)
+        }
+        match request {
+            .Hello { .. } => {
+                let reply = port.plugin_sdk.runtime.Plugin.ready(plugin)
+                if !write_reply(mut writer, reply) {
+                    return
+                }
+            }
+            .Configure { values } => {
+                port.plugin_sdk.runtime.Plugin.configure(mut plugin, values)
+                if !write_reply(mut writer, port.plugin_sdk.protocol.PluginReply.Ack) {
+                    return
+                }
+            }
+            .Invoke { seq, action } => {
+                let reply = match plugin.act(action) {
+                    .Some(value) => port.plugin_sdk.protocol.PluginReply.Result {
+                        seq,
+                        ok: true,
+                        value,
+                    },
+                    .None => port.plugin_sdk.protocol.PluginReply.Result {
+                        seq,
+                        ok: false,
+                        value: std.json.Value.Null,
+                    },
+                }
+                if !write_reply(mut writer, reply) {
+                    return
+                }
+            }
+            .Shutdown => return,
+        }
+        continue(true)
+    }
+}
+
+pub fn main() -> u8 needs { std.sys.Stdio } {
+    run(mut FontZoomPlugin {})
+    0
+}
