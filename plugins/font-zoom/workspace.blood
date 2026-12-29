@@ -1,9 +1,7 @@
 Workspace {
     toolchain: "0.0.26"
     members: [
+        "."
         "vendor/port-plugin-sdk"
-        "plugins/transparency"
-        "plugins/font"
-        "plugins/font-zoom"
     ]
 }

@@ -6,7 +6,9 @@ Plugin de tienda dueño del tamaño de fuente vigente y de sus atajos: `Ctrl+=`,
 ## Paquete Blood
 
 - `package.blood`: manifiesto Blood (entry `font.zoom.main.main`, dependencia
-  `port_plugin_sdk` vendorizada en `vendor/port-plugin-sdk`).
+  `.Path` al SDK vendorizado dentro del paquete, `vendor/port-plugin-sdk`, copia
+  verbatim de PORT@`e278e83`). `workspace.blood` propio (toolchain 0.0.26): el
+  paquete compila solo en cualquier copia que haga `port plugin add`.
 - `Cargo.toml`: solo metadatos para `port plugin add` (`[package.metadata.port]`
   y `[[bin]].name`); no es un crate de Rust y está excluido del workspace.
 - `src/main.blood`: `FontZoomPlugin`, sus constantes `DEFAULT_*` y el loop del

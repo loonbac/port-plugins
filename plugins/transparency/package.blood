@@ -2,6 +2,6 @@ Package {
     name: "transparency"
     entry: "transparency.main.main"
     deps: [
-        Dep { name: "port_plugin_sdk", source: .Path { path: "../../vendor/port-plugin-sdk" } }
+        Dep { name: "port_plugin_sdk", source: .Path { path: "vendor/port-plugin-sdk" } }
     ]
 }
