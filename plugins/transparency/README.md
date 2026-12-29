@@ -3,20 +3,27 @@
 Plugin de tienda que controla la opacidad del fondo de la ventana para que los
 compositores Wayland (Niri, Hyprland, Sway) muestren el fondo o el blur.
 
-## API pública
+## Paquete Blood
 
-`PLUGIN_ID = "transparency"` y `TransparencyPlugin`
-(`port_plugin_sdk::runtime::Plugin`).
+- `package.blood`: manifiesto Blood (entry `transparency.main.main`, toolchain
+  0.0.26, dependencia `port_plugin_sdk` fijada por rev del repo PORT).
+- `Cargo.toml`: solo metadatos para `port plugin add` (`[package.metadata.port]`
+  y `[[bin]].name`); no es un crate de Rust y está excluido del workspace.
+- `src/main.blood`: `TransparencyPlugin` (`port.plugin_sdk.runtime.Plugin`).
 
-## Qué puede importar
+## Instalación y desarrollo
 
-Solo `port_plugin_sdk` (`protocol`, `runtime`) y `serde_json`. Nada de GPUI ni de
-`port_plugin_api`.
+- Instalar: `port plugin add loonbac/port-plugins#plugins/transparency`
+  (usa una rama/rev de este repo según la sintaxis de `port plugin add`).
+- Probar: `blood test` desde este directorio.
+- Compilar a mano: `blood build --release -o target/release/transparency`.
 
 ## Invariantes y dónde añadir
 
 - Declara la capacidad `appearance` en el saludo, igual que en
-  `[package.metadata.port]`; la prueba de contrato lo verifica.
+  `[package.metadata.port]`; las pruebas de `src/main_tests.blood` lo verifican.
 - La opacidad se publica en la apariencia (`appearance.opacity`), no se pinta acá.
+  Clave de configuración `opacity` (default 0.85, limitada a 0.0..=1.0; un valor
+  ilegible se ignora).
 - Opción nueva: en el bloque de configuración del plugin, con su prueba en
-  `src/lib.rs` o `tests/protocol.rs`.
+  `src/main_tests.blood`.

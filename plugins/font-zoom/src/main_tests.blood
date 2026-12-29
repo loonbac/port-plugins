@@ -1,0 +1,107 @@
+namespace font.zoom.main_tests
+
+test "zoom_in_and_out_modifican_el_tamano" {
+    let plugin = font.zoom.main.FontZoomPlugin {}
+    assert plugin.appearance().font_size == .Some(14.0)
+
+    assert plugin.zoom_in() == 15.0
+    assert plugin.zoom_in() == 16.0
+    assert plugin.zoom_out() == 15.0
+    assert plugin.reset_zoom() == 14.0
+}
+
+test "el_zoom_se_limita_a_los_limites" {
+    let plugin = font.zoom.main.FontZoomPlugin {}
+    let values: Map<str, str> = Map.new()
+    values.insert("default_size", "10")
+    values.insert("min_size", "8")
+    values.insert("max_size", "12")
+    port.plugin_sdk.runtime.Plugin.configure(mut plugin, values)
+
+    assert plugin.zoom_in() == 11.0
+    assert plugin.zoom_in() == 12.0
+    assert plugin.zoom_in() == 12.0
+
+    assert plugin.zoom_out() == 11.0
+    assert plugin.zoom_out() == 10.0
+    assert plugin.zoom_out() == 9.0
+    assert plugin.zoom_out() == 8.0
+    assert plugin.zoom_out() == 8.0
+}
+
+test "el_plugin_declara_apariencia_y_atajos_por_defecto" {
+    let plugin = font.zoom.main.FontZoomPlugin {}
+    assert plugin.name() == "Font Zoom"
+    assert plugin.appearance().font_size == .Some(14.0)
+    let capabilities = plugin.capabilities()
+    assert capabilities.len() == 2
+    assert capabilities[0] == port.plugin_sdk.protocol.Capability.Appearance
+    assert capabilities[1] == port.plugin_sdk.protocol.Capability.Input
+
+    let bindings = plugin.bindings()
+    assert bindings.len() == 3
+    assert bindings[0].matches("=", true, false, false)
+    assert bindings[0].action == "zoom_in"
+    assert bindings[1].matches("-", true, false, false)
+    assert bindings[1].action == "zoom_out"
+    assert bindings[2].matches("0", true, false, false)
+    assert bindings[2].action == "reset"
+}
+
+test "la_configuracion_aplica_tamano_limites_y_atajos" {
+    let plugin = font.zoom.main.FontZoomPlugin {}
+    let values: Map<str, str> = Map.new()
+    values.insert("default_size", "18")
+    values.insert("step", "2.0")
+    values.insert("min_size", "8")
+    values.insert("max_size", "30")
+    values.insert("key_zoom_in", "ctrl+shift+=")
+    values.insert("key_reset", "alt+r")
+    port.plugin_sdk.runtime.Plugin.configure(mut plugin, values)
+
+    assert plugin.appearance().font_size == .Some(18.0)
+    assert plugin.reset_zoom() == 18.0
+    assert plugin.zoom_in() == 20.0
+    assert plugin.zoom_out() == 18.0
+
+    let bindings = plugin.bindings()
+    assert bindings[0].matches("=", true, false, true)
+    assert bindings[0].action == "zoom_in"
+    assert bindings[2].matches("r", false, true, false)
+    assert bindings[2].action == "reset"
+    assert bindings[1].matches("-", true, false, false)
+}
+
+test "un_atajo_invalido_no_cambia_el_binding" {
+    let plugin = font.zoom.main.FontZoomPlugin {}
+    let values: Map<str, str> = Map.new()
+    values.insert("key_zoom_in", "ctrl+nope+=")
+    port.plugin_sdk.runtime.Plugin.configure(mut plugin, values)
+    assert plugin.bindings()[0].matches("=", true, false, false)
+}
+
+test "el_wire_responde_las_acciones_de_zoom" {
+    provide { std.sys.Stdio.Capture } {
+        std.sys.Stdio.Capture.feed_text("{\"t\":\"invoke\",\"seq\":1,\"action\":\"zoom_in\"}\n{\"t\":\"invoke\",\"seq\":2,\"action\":\"zoom_in\"}\n{\"t\":\"invoke\",\"seq\":3,\"action\":\"size\"}\n{\"t\":\"invoke\",\"seq\":4,\"action\":\"zoom_out\"}\n{\"t\":\"invoke\",\"seq\":5,\"action\":\"reset\"}\n{\"t\":\"invoke\",\"seq\":6,\"action\":\"otra\"}\n")
+        font.zoom.main.run(mut font.zoom.main.FontZoomPlugin {})
+        let text = std.sys.Stdio.Capture.stdout_text() ?? ""
+        assert text.contains("\"seq\":1,\"ok\":true,\"value\":15")
+        assert text.contains("\"seq\":2,\"ok\":true,\"value\":16")
+        assert text.contains("\"seq\":3,\"ok\":true,\"value\":16")
+        assert text.contains("\"seq\":4,\"ok\":true,\"value\":15")
+        assert text.contains("\"seq\":5,\"ok\":true,\"value\":14")
+        assert text.contains("\"seq\":6,\"ok\":false")
+    }
+}
+
+test "el_wire_aplica_la_configuracion_en_el_ready" {
+    provide { std.sys.Stdio.Capture } {
+        std.sys.Stdio.Capture.feed_text("{\"t\":\"configure\",\"values\":{\"default_size\":\"18\",\"key_zoom_in\":\"ctrl+shift+=\"}}\n{\"t\":\"hello\",\"api\":1}\n")
+        font.zoom.main.run(mut font.zoom.main.FontZoomPlugin {})
+        let text = std.sys.Stdio.Capture.stdout_text() ?? ""
+        assert text.contains("\"t\":\"ack\"")
+        assert text.contains("\"font_size\":18")
+        assert text.contains("\"shift\":true")
+        assert text.contains("\"capabilities\":[\"appearance\",\"input\"]")
+    }
+}

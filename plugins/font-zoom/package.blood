@@ -1,0 +1,7 @@
+Package {
+    name: "font_zoom"
+    entry: "font.zoom.main.main"
+    deps: [
+        Dep { name: "port_plugin_sdk", source: .Path { path: "../../vendor/port-plugin-sdk" } }
+    ]
+}

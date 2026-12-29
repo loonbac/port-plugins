@@ -6,22 +6,23 @@ revisión nativa y entrega están en el `AGENTS.md` global y no se repiten aquí
 
 ## 0. Mapa de este repositorio
 
-- **Stack:** Rust 2021, workspace Cargo (`Cargo.toml` raíz, `resolver = "2"`). Tres formas
-  de plugin: `plugins/*` son plugins de tienda, binarios sueltos que enlazan solo
-  `port-plugin-sdk` (protocolo JSON Lines por stdio); `in-process/*` son plugins que se
-  compilan dentro de PORT y dependen de `port-plugin-api` (contrato de hooks); y
-  `plugins/herdr-cli` queda fuera del workspace (`exclude`), con su propio `Cargo.lock`,
-  porque PORT lo construye solo desde su fuente. La UI es GPUI `=0.2.2` (pin exacto: es
-  pre-1.0). Los crates de PORT (`port-plugin-api`, `port-plugin-sdk`) se fijan por `git`
-  a un tag o rev de `https://github.com/loonbac/port.git`; el `[patch]` raíz redirige
-  `port-plugin-api` a `../port/crates/plugin-api` para desarrollo local. El entorno de
+- **Stack:** Rust 2021, workspace Cargo (`Cargo.toml` raíz, `resolver = "2"`), más un
+  workspace Blood (`workspace.blood` raíz, toolchain 0.0.26). Formas de plugin:
+  `plugins/transparency`, `plugins/font` y `plugins/font-zoom` son paquetes Blood de
+  tienda (SDK `port.plugin_sdk` vendorizado en `vendor/port-plugin-sdk` desde una rev de
+  PORT; su `Cargo.toml` es sólo el manifiesto que lee `port plugin add` y están excluidos
+  del workspace Cargo); `in-process/*` son plugins que se compilan dentro de PORT y
+  dependen de `port-plugin-api` (contrato de hooks, fijado por `git` a una rev de
+  `https://github.com/loonbac/port.git`); y `plugins/herdr-cli` queda fuera del workspace
+  (`exclude`), con su propio `Cargo.lock`, porque PORT lo construye solo desde su fuente.
+  La UI es GPUI `=0.2.2` (pin exacto: es pre-1.0). El entorno de
   desarrollo es `shell.nix` (`cargo`, `rustc`, `pkg-config` y las bibliotecas nativas
   `libxcb`, `libxkbcommon`, `freetype`, `wayland`, `vulkan-loader` en rpath): fuera de
   `nix-shell` el enlazado GPUI falla.
 - **Comandos:** desde la raíz del repo, con `nix-shell` activo:
   - Prueba de un archivo: `cargo test -p <crate> <nombre_del_test>` (las pruebas
-    unitarias viven en `src/*_test.rs` / `src/tests.rs`; las de contrato del SDK, en
-    `plugins/<id>/tests/protocol.rs`).
+    unitarias viven en `src/*_test.rs` / `src/tests.rs`). Los paquetes Blood se prueban
+    con `blood test` desde su directorio (las pruebas viven en `src/*_tests.blood`).
   - Pruebas completas: `cargo test --workspace` (y `cargo test --manifest-path
     plugins/herdr-cli/Cargo.toml` para el crate excluido).
   - Lint / tipos: `cargo clippy --workspace --all-targets -- -D warnings` y
@@ -33,8 +34,8 @@ revisión nativa y entrega están en el `AGENTS.md` global y no se repiten aquí
   del `Cargo.toml` raíz: `wildcard_enum_match_arm = "deny"` (cada crate la hereda con
   `[lints] workspace = true`; en pruebas que comparan con `panic!` se permite con un
   `#![allow(clippy::wildcard_enum_match_arm)]` acotado al archivo o módulo de prueba).
-  No hay `ci/` ni `.github/workflows/`: el único check automático es
-  `cargo test --workspace` corrido a mano; no hay CI.
+  No hay `ci/` ni `.github/workflows/`: los únicos checks automáticos son
+  `cargo test --workspace` y `blood test` (workspace Blood raíz), corridos a mano; no hay CI.
 - **CI local:** no instalado (`ci/ci-local` no existe en este repo; ver sección 7, paso 2).
   Las comprobaciones se corren en `nixos-laptop` por Tailscale (`loonbac@100.81.168.104`).
 - **Verificación visual:** un plugin se ve dentro de PORT, no en este repo; el recetario
@@ -52,18 +53,17 @@ revisión nativa y entrega están en el `AGENTS.md` global y no se repiten aquí
   | `in-process/selection/` (`port-plugin-selection`) | Política de ratón y selección de la terminal | `src/lib.rs` (`SelectionPlugin`, `parse_hex_color`) |
   | `in-process/shortcuts/` (`port-plugin-shortcuts`) | Atajos de teclado configurables ligados a servicios | `src/lib.rs` (`ShortcutsPlugin`, `Shortcut`) |
   | `in-process/close-guard/` (`port-plugin-close-guard`) | Confirmación de cierre cuando hay programas en primer plano | `src/lib.rs` (`CloseGuardPlugin`) |
-  | `plugins/font/` (`port-plugin-font`) | Configuración de fuente (familia, tamaño, respaldos) por el SDK | `src/lib.rs` (`PLUGIN_ID`, `DEFAULT_FAMILY`, `FontPlugin`) |
-  | `plugins/font-zoom/` (`port-plugin-font-zoom`) | Zoom de fuente y sus atajos (`Ctrl+=`, `Ctrl+-`, `Ctrl+0`) | `src/lib.rs` (`PLUGIN_ID`, `DEFAULT_SIZE`, `DEFAULT_STEP`, `DEFAULT_MIN_SIZE`, `DEFAULT_MAX_SIZE`, `DEFAULT_ZOOM_*`, `FontZoomPlugin`) |
-  | `plugins/transparency/` (`port-plugin-transparency`) | Opacidad del fondo de la ventana para compositores Wayland | `src/lib.rs` (`PLUGIN_ID`, `TransparencyPlugin`) |
+  | `plugins/font/` (`font`, paquete Blood) | Configuración de fuente (familia y tamaño) por el SDK de Blood | `src/main.blood` (`font.main.FontPlugin`, `DEFAULT_FAMILY`); entry `font.main.main` en `package.blood` |
+  | `plugins/font-zoom/` (`font_zoom`, paquete Blood) | Zoom de fuente y sus atajos (`Ctrl+=`, `Ctrl+-`, `Ctrl+0`) | `src/main.blood` (`font.zoom.main.FontZoomPlugin`, `DEFAULT_SIZE`, `DEFAULT_STEP`, `DEFAULT_MIN_SIZE`, `DEFAULT_MAX_SIZE`, `DEFAULT_ZOOM_*`); entry `font.zoom.main.main` |
+  | `plugins/transparency/` (`transparency`, paquete Blood) | Opacidad del fondo de la ventana para compositores Wayland | `src/main.blood` (`transparency.main.TransparencyPlugin`); entry `transparency.main.main` |
+  | `vendor/port-plugin-sdk/` (`port_plugin_sdk`, vendorizado) | Copia verbatim de `blood/plugin-sdk` de PORT (rev en su `README.md`) | `src/protocol.blood` (`port.plugin_sdk.protocol`), `src/runtime.blood` (`port.plugin_sdk.runtime`) |
   | `plugins/herdr-cli/` (`port-herdr`, excluido del workspace) | CLI que PORT instala junto al binario para interceptar llamadas de metadatos de herdr | `src/lib.rs` (`parse_args`, `build_frame`, `evaluate_response`, `send_frame`, `run`, `CliError`, `ReportMetadataArgs`) |
 
 - **No editar a mano:**
   - `Cargo.lock` y `plugins/herdr-cli/Cargo.lock`: los genera cargo.
-  - El `[patch."https://github.com/loonbac/port.git"]` del `Cargo.toml` raíz: es para
-    desarrollo local contra `../port` y no representa el estado publicado; el pin de
-    `[workspace.dependencies]` (`git` + tag o `rev` de `loonbac/port`) es la fuente de
-    verdad.
-  - El pin de los crates de PORT en `Cargo.toml` raíz: mover la revisión de PORT o de los
+  - `vendor/port-plugin-sdk/`: es una copia de PORT; se actualiza recopiando desde la rev
+    nueva (ver su `README.md`) y corriendo `blood test`, no editando a mano.
+  - El pin de `port-plugin-api` en `Cargo.toml` raíz: mover la revisión de PORT o de los
     plugins es un cambio de contrato coordinado con PORT (que a su vez fija la revisión de
     estos plugins en su `Cargo.lock` y en `flake.nix`).
   - `target/`: artefactos de compilación (ignorado).

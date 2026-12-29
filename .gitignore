@@ -2,3 +2,6 @@
 # fuera del workspace (plugins/herdr-cli, que se construye solo) y cada uno
 # genera su propio `target`, que un `/target` anclado a la raíz no cubriría.
 target/
+
+# Caché de paquetes de Blood dentro de cada paquete (blood pkg lock / build).
+.blood/
