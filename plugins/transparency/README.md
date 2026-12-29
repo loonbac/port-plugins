@@ -5,8 +5,10 @@ compositores Wayland (Niri, Hyprland, Sway) muestren el fondo o el blur.
 
 ## Paquete Blood
 
-- `package.blood`: manifiesto Blood (entry `transparency.main.main`, toolchain
-  0.0.26, dependencia `port_plugin_sdk` fijada por rev del repo PORT).
+- `package.blood`: manifiesto Blood (entry `transparency.main.main`, dependencia
+  `.Path` al SDK vendorizado dentro del paquete, `vendor/port-plugin-sdk`, copia
+  verbatim de PORT@`e278e83`). `workspace.blood` propio (toolchain 0.0.26): el
+  paquete compila solo en cualquier copia que haga `port plugin add`.
 - `Cargo.toml`: solo metadatos para `port plugin add` (`[package.metadata.port]`
   y `[[bin]].name`); no es un crate de Rust y está excluido del workspace.
 - `src/main.blood`: `TransparencyPlugin` (`port.plugin_sdk.runtime.Plugin`).
