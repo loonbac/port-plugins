@@ -18,6 +18,8 @@ S5. «Git según la política de este repo: rama + PR; merge/publicación solo c
 
 S6. «Decisión del mantenedor, ya registrada como regla §8 del AGENTS.md de PORT: PORT no da soporte hacia atrás a los plugins — los plugins se adaptan al host. El host NO agregará compatibilidad de wire. La migración va del lado port-plugins.»
 
+S7. «`port plugin add` copia el paquete fuera del workspace y rompe la ruta relativa ../../vendor/port-plugin-sdk — el paquete Blood de transparency todavía no quedó instalado por esa vía» / «Si podés, vendorizá el SDK dentro de cada paquete o el layout que el instalador preserve, y verificalo con plugin add real en la PC cuando el usuario esté».
+
 ## Tasks
 
 - T1 (S1, S3): migrar transparency a paquete Blood — ruta: inline (padre) — commit: `3fc16eb`
@@ -26,6 +28,7 @@ S6. «Decisión del mantenedor, ya registrada como regla §8 del AGENTS.md de PO
 - T4 (S2): sacar el `[patch]` roto del workspace Cargo y ajustar lo que dependa de él — ruta: inline (padre) — commit: `3fc16eb`
 - T5 (S4): verificar build Blood 0.0.26, instalación con `port plugin add`, handshake y appearance de los tres — ruta: inline (padre) + verificación independiente `gentle-ai-verify` — commit: `3fc16eb`
 - T6 (S5): commit(s) en rama `feat/store-plugins-blood` y PR; reporte de cierre al usuario y a la sesión PORT (013378da-9ad8-4b07-a748-ed2656f3cb7a) por pi-session-sync — ruta: inline (padre) — commit: este documento; URL del PR en el reporte de cierre
+- T7 (S7): layout standalone — vendorizar el SDK dentro de cada paquete con `workspace.blood` propio y verificar el build desde una copia del paquete solo — ruta: inline (padre) — commit: `67dc42a`
 
 ## Log
 
@@ -68,3 +71,5 @@ Evidencia en esta VPS: `blood test` en la raíz 34/34; staging simulado con el c
 No verificado acá: `cargo test --workspace` — el rustc del sistema es 1.85.1 y el lock ya en `master` pinea crates que piden ≥1.87 (p. ej. `zvariant_utils 4.2.0`); preexistente, no de esta rama (`dev-pool` cayó al fallback VPS porque la PC está en gaming y el laptop offline). Tampoco la instalación real con `port` ni la GUI (sin binario `port` ni display; `~/.local/share/port/plugins/` no existe en esta VPS): queda para la PC, con los pasos exactos en el reporte de cierre.
 
 L5. Verificación independiente (`gentle-ai-verify`, task my8zcjkz-2-vb53): PASS en S1–S6 a alcance VPS, sin bloqueos. Confirmó por su cuenta tests/probes/lock/vendor y el hueco del host en `port@e278e83:blood/ui/src/registry_wire.blood:482` (descarta el resultado del invoke sin refrescar la declaración).
+
+L6. Post-merge (aviso de la sesión PORT): PR #11 mergeado (`7c75f90`, rama eliminada); el fix del host (PORT PR #89, refresh tras invoke) se verificó en vivo en la PC con el binario de font-zoom compilado desde el worktree `6cc1982`, y transparency sin regresión con el shim. Defecto de empaquetado reportado por la PC y reproducido acá: con el paquete solo, `blood build` falla con «dependency 'port_plugin_sdk' at '../../vendor/port-plugin-sdk' does not resolve to a workspace member». Experimentos en `/tmp`: vendor interno sin workspace también falla igual; con `workspace.blood` propio (`members: [".", "vendor/port-plugin-sdk"]`, toolchain 0.0.26) compila y testea solo. Fix en `67dc42a` (rama `fix/plugin-vendor-layout`): cada paquete lleva su `vendor/port-plugin-sdk` verbatim (PORT@`e278e83`; el SDK no cambió hasta PORT@`286cae1`, diff vacío) y su `workspace.blood`; fuera el vendor y el workspace raíz. Evidencia: `diff -r` x3 contra PORT@`e278e83` = sólo el README propio; `blood test` por paquete 22/21/23 OK; builds con el comando del instalador desde copias de cada paquete solo (sin workspace ancestro) OK x3 con `Ready` correcto, y staging de repo completo OK (font-zoom). Incluye el fix de R2-003 (README de transparency). Límite de slice: 2131 líneas en el commit — la triplicación del vendor verbatim es el costo del standalone; entrega elegida: un solo PR. Pendiente: `port plugin add` real en la PC con el usuario presente (no se ejecutó sin él); si revela algo, se corrige en la rama.
