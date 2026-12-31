@@ -8,10 +8,10 @@ revisión nativa y entrega están en el `AGENTS.md` global y no se repiten aquí
 
 - **Stack:** Rust 2021, workspace Cargo (`Cargo.toml` raíz, `resolver = "2"`), más workspaces
   Blood por paquete (cada store plugin lleva su propio `workspace.blood`, toolchain
-  0.0.26). Formas de plugin:
+  0.0.28). Formas de plugin:
   `plugins/transparency`, `plugins/font` y `plugins/font-zoom` son paquetes Blood de
   tienda (SDK `port.plugin_sdk` vendorizado dentro de cada paquete,
-  `vendor/port-plugin-sdk` en cada dir, copia de PORT@`e278e83`; su `Cargo.toml` es sólo
+  `vendor/port-plugin-sdk` en cada dir, copia de PORT@`e278e83`, sin cambios hasta PORT@`345324d` verificada con `diff -r`; su `Cargo.toml` es sólo
   el manifiesto que lee `port plugin add` y están excluidos
   del workspace Cargo); `in-process/*` son plugins que se compilan dentro de PORT y
   dependen de `port-plugin-api` (contrato de hooks, fijado por `git` a una rev de
