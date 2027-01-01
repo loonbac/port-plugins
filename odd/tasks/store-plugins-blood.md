@@ -24,6 +24,8 @@ S8. «actualicen los plugins de Blood a la última versión, v0.0.28» — «POR
 
 S9. «salió una nueva versión de Blood, v0.0.29» — aprobado por el usuario en sesión el mismo día: implementar el bump sin esperar otra confirmación.
 
+S11. «ya estamos usando los la terminal por hecha en Blood no en Rust así que no debería quedar residuos de paquetes antiguos hechos en Rust si ya estamos trabajando con Blood».
+
 S10. «APROBADO por el usuario (vía sesión vigilante Ressy): implementa ya tu plan detallado port-plugins Blood 0.0.29 -> 0.0.30» — con ABI hot confirmada por sidecars antes de instalar binarios, y coordinación con el host de PORT (ya en 0.0.29, ABI v15).
 
 ## Tasks
@@ -38,6 +40,7 @@ S10. «APROBADO por el usuario (vía sesión vigilante Ressy): implementa ya tu 
 - T8 (S8): subir los tres paquetes a Blood 0.0.28 (toolchain + re-verificar vendor SDK contra PORT y builds standalone) — ruta: `gentle-ai-worker` — commit: `df06c43`
 - T9 (S9): subir los tres paquetes a Blood 0.0.29 sobre la rama del PR #13 (toolchain + vendor re-check + lint/test/builds standalone) — ruta: `gentle-ai-worker` — commit: `1273a67`
 - T10 (S10): subir los tres paquetes a Blood 0.0.30 sobre la rama del PR #13 (sidecars ABI, toolchain, vendor re-check, rewrite preview, lint/test/builds) — ruta: `gentle-ai-worker` — commit: `9774638`
+- T11 (S11): eliminar los residuos Rust del repo (in-process/*, herdr-cli, workspace Cargo raíz, shell.nix) y reescribir AGENTS/README a Blood — ruta: inline (padre) — commit: `dcca463`
 
 ## Log
 
@@ -90,3 +93,5 @@ L9. Bump a Blood 0.0.30 implementado sobre la rama del PR #13 **sin mergearlo** 
 L8. Bump a Blood 0.0.29 implementado sobre la misma rama del PR #13 (commit `1273a67`), tras aprobación explícita del usuario en sesión (el plan S9 se presentó sin implementar y el usuario mandó a hacerlo). Toolchain 0.0.29 instalada en la VPS. Sin adaptaciones de código: `blood rewrite --to 0.0.29 --from 0.0.28` en preview reportó «0 files would change»; intersección de removidos/cambiados (193/182) con la superficie usada = vacía; vendor idéntico a PORT@`345324d` (`diff -r` x3 sólo README propio). `blood lint` bajo 0.0.29: sin errores, sólo advice/warnings preexistentes del vendor verbatim (`bool_param_flag`, `unmarked_copy`, `unused_local`) — no se refactoriza el vendor por estilo. Evidencia: `blood test` 22/21/23 OK y builds standalone + `hello` OK x3. Assess nativo post-writer: riesgo medio, review no debida (`under_budget`). Ojo de orden: PORT sigue en 0.0.28 — los binarios 0.0.29 no deben instalarse contra ese host (ABI hot v15 vs v14); la instalación real en PC va cuando PORT hoppee o se coordine.
 
 L10. Forma del link de instalación: el instalador no expande el shorthand `owner/repo#subdir` (sin esquema, `clone()` es un `git clone` pelado de esa ruta relativa y falla); las formas soportadas son URL completa con `#subdir` o con path (`install_source.blood` + sus tests). Los README de los tres paquetes documentaban la forma corta — corregido a URL completa de GitHub en `92dc145` (rama `fix/plugin-link-form`). El hot-swap de externos existe del lado host: el watcher de config (`reload_tick`/`sync_externals`) arranca/detiene/reconfigura los externos al cambiar el bloque `enabled` y recompone apariencia+métricas en vivo sin reiniciar PORT; reemplazar el binario de un externo ya corriendo no lo reinicia solo (hace falta toggle enabled o restart). Pendiente único: la instalación real `port plugin add <link>` x3 en la PC con el usuario (clona master, compila con la `blood` del PATH y el pin 0.0.30).
+
+L11. Limpieza Rust (pedido del usuario en sesión): PORT en Blood ya no consume nada de esto — sin referencias a `in-process`/`herdr-cli`/`port-plugins` en el `origin/master` de PORT (flake, scripts ni `blood/`; ni siquiera hay `Cargo.toml` raíz en PORT). Borrados `in-process/*` (5 paquetes GPUI), `plugins/herdr-cli`, el `Cargo.toml`/`Cargo.lock` raíz y `shell.nix` (entorno cargo/GPUI): commit `dcca463`, 55 archivos, −23.471 líneas; no queda ningún `.rs` en el repo. Los `Cargo.toml` por paquete quedan como manifiesto del instalador (parseo verificado). AGENTS.md §0 y ambos README raíz reescritos a Blood. Verificación: `blood test` x3 OK sin workspace Cargo, build standalone desde copia del paquete solo OK. Límite de slice: el borrado masivo es el cambio (el historial git lo conserva y es revertible); entrega elegida: un solo PR.
