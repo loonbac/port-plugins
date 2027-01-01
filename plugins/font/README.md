@@ -16,8 +16,8 @@ como proceso aparte y enlaza solo el SDK de Blood.
 
 ## Instalación y desarrollo
 
-- Instalar: `port plugin add loonbac/port-plugins#plugins/font` (usa una
-  rama/rev de este repo según la sintaxis de `port plugin add`).
+- Instalar: `port plugin add https://github.com/loonbac/port-plugins#plugins/font`
+  (clona `master`; la forma URL `https://github.com/loonbac/port-plugins/plugins/font` también vale).
 - Probar: `blood test` desde este directorio.
 - Compilar a mano: `blood build --release -o target/release/font`.
 

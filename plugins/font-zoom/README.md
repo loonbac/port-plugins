@@ -16,8 +16,8 @@ Plugin de tienda dueño del tamaño de fuente vigente y de sus atajos: `Ctrl+=`,
 
 ## Instalación y desarrollo
 
-- Instalar: `port plugin add loonbac/port-plugins#plugins/font-zoom` (usa una
-  rama/rev de este repo según la sintaxis de `port plugin add`).
+- Instalar: `port plugin add https://github.com/loonbac/port-plugins#plugins/font-zoom`
+  (clona `master`; la forma URL `https://github.com/loonbac/port-plugins/plugins/font-zoom` también vale).
 - Probar: `blood test` desde este directorio.
 - Compilar a mano: `blood build --release -o target/release/font-zoom`.
 
