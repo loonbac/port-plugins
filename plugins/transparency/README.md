@@ -15,8 +15,8 @@ compositores Wayland (Niri, Hyprland, Sway) muestren el fondo o el blur.
 
 ## Instalación y desarrollo
 
-- Instalar: `port plugin add loonbac/port-plugins#plugins/transparency`
-  (usa una rama/rev de este repo según la sintaxis de `port plugin add`).
+- Instalar: `port plugin add https://github.com/loonbac/port-plugins#plugins/transparency`
+  (clona `master`; la forma URL `https://github.com/loonbac/port-plugins/plugins/transparency` también vale).
 - Probar: `blood test` desde este directorio.
 - Compilar a mano: `blood build --release -o target/release/transparency`.
 
