@@ -6,38 +6,24 @@ revisión nativa y entrega están en el `AGENTS.md` global y no se repiten aquí
 
 ## 0. Mapa de este repositorio
 
-- **Stack:** Rust 2021, workspace Cargo (`Cargo.toml` raíz, `resolver = "2"`), más workspaces
-  Blood por paquete (cada store plugin lleva su propio `workspace.blood`, toolchain
-  0.0.30). Formas de plugin:
-  `plugins/transparency`, `plugins/font` y `plugins/font-zoom` son paquetes Blood de
-  tienda (SDK `port.plugin_sdk` vendorizado dentro de cada paquete,
-  `vendor/port-plugin-sdk` en cada dir, copia de PORT@`e278e83`, sin cambios hasta PORT@`345324d` verificada con `diff -r`; su `Cargo.toml` es sólo
-  el manifiesto que lee `port plugin add` y están excluidos
-  del workspace Cargo); `in-process/*` son plugins que se compilan dentro de PORT y
-  dependen de `port-plugin-api` (contrato de hooks, fijado por `git` a una rev de
-  `https://github.com/loonbac/port.git`); y `plugins/herdr-cli` queda fuera del workspace
-  (`exclude`), con su propio `Cargo.lock`, porque PORT lo construye solo desde su fuente.
-  La UI es GPUI `=0.2.2` (pin exacto: es pre-1.0). El entorno de
-  desarrollo es `shell.nix` (`cargo`, `rustc`, `pkg-config` y las bibliotecas nativas
-  `libxcb`, `libxkbcommon`, `freetype`, `wayland`, `vulkan-loader` en rpath): fuera de
-  `nix-shell` el enlazado GPUI falla.
-- **Comandos:** desde la raíz del repo, con `nix-shell` activo:
-  - Prueba de un archivo: `cargo test -p <crate> <nombre_del_test>` (las pruebas
-    unitarias viven en `src/*_test.rs` / `src/tests.rs`). Los paquetes Blood se prueban
-    con `blood test` desde su directorio (las pruebas viven en `src/*_tests.blood`).
-  - Pruebas completas: `cargo test --workspace` (y `cargo test --manifest-path
-    plugins/herdr-cli/Cargo.toml` para el crate excluido).
-  - Lint / tipos: `cargo clippy --workspace --all-targets -- -D warnings` y
-    `cargo fmt --all -- --check`.
-  - Build: `cargo build --workspace`; el CLI excluido, `cargo build --manifest-path
-    plugins/herdr-cli/Cargo.toml`.
-- **Checks:** `rustfmt` y `clippy -D warnings` con los valores por defecto (sin
-  `clippy.toml` ni `rustfmt.toml`), más una regla propia en `[workspace.lints.clippy]`
-  del `Cargo.toml` raíz: `wildcard_enum_match_arm = "deny"` (cada crate la hereda con
-  `[lints] workspace = true`; en pruebas que comparan con `panic!` se permite con un
-  `#![allow(clippy::wildcard_enum_match_arm)]` acotado al archivo o módulo de prueba).
-  No hay `ci/` ni `.github/workflows/`: los únicos checks automáticos son
-  `cargo test --workspace` y `blood test` en cada paquete Blood, corridos a mano; no hay CI.
+- **Stack:** Blood 0.0.30 (toolchain fijada por el `workspace.blood` de cada paquete).
+  Los plugins de tienda (`plugins/transparency`, `plugins/font` y `plugins/font-zoom`) son
+  paquetes Blood independientes: cada uno lleva su `package.blood`, su `workspace.blood`,
+  sus fuentes en `src/*.blood` y el SDK `port.plugin_sdk` vendorizado dentro del paquete
+  (`vendor/port-plugin-sdk`, copia verbatim de PORT@`e278e83`, sin cambios hasta
+  PORT@`345324d` verificada con `diff -r`, porque `port plugin add` copia el paquete solo).
+  El `Cargo.toml` de cada paquete es sólo el manifiesto que lee `port plugin add`; no hay
+  workspace Cargo en este repo. La terminal PORT es Blood: los paquetes Rust anteriores
+  (in-process y herdr-cli) se eliminaron al completar la migración — quedan en el historial git.
+- **Comandos:** desde el directorio de cada paquete Blood:
+  - Pruebas: `blood test` (las pruebas viven en `src/*_tests.blood`; con el SDK vendorizado
+    incluido suman 22/21/23 por paquete).
+  - Lint / tipos: `blood check` y `blood lint` con la toolchain fijada en su `workspace.blood`.
+  - Build: `blood build --release -o target/release/<id>` (el mismo comando que corre
+    `port plugin add` al instalar).
+- **Checks:** `blood check`, `blood lint` y `blood test` por paquete, corridos a mano.
+  No hay `ci/` ni `.github/workflows/` ni CI: esa es la única verificación automática,
+  más el handshake por stdio al probar un binario compilado.
 - **CI local:** no instalado (`ci/ci-local` no existe en este repo; ver sección 7, paso 2).
   Las comprobaciones se corren en `nixos-laptop` por Tailscale (`loonbac@100.81.168.104`).
 - **Verificación visual:** un plugin se ve dentro de PORT, no en este repo; el recetario
@@ -50,25 +36,15 @@ revisión nativa y entrega están en el `AGENTS.md` global y no se repiten aquí
 
   | Ruta | Responsabilidad | API pública |
   | :--- | :--- | :--- |
-  | `in-process/herdr/` (`port-plugin-herdr`) | Plugin in-process Herdr: barra lateral de espacios, barra superior, detección de agentes y subagentes, visor y protocolo de paneles de herdr | `src/lib.rs` (`HerdrPlugin`, `parse_hex_color`, `system_accent_color`, `HerdrSpace`, `HerdrState`, `HerdrTab`, `PendingWatch`, `NO_ACTIVE_SESSION`, `SIDEBAR_*`) |
-  | `in-process/port-mobile/` (`port-plugin-mobile`) | Cliente móvil de PORT: puente de render, servidor HTTP/WebSocket y protocolo del cliente web | `src/lib.rs` (`pub mod bridge, http, plugin, protocol, server, socket`; `MobilePlugin`, `wire_rows`, `Bridge`, `ServerConfig`, `ServerMessage`, `ClientMessage`) |
-  | `in-process/selection/` (`port-plugin-selection`) | Política de ratón y selección de la terminal | `src/lib.rs` (`SelectionPlugin`, `parse_hex_color`) |
-  | `in-process/shortcuts/` (`port-plugin-shortcuts`) | Atajos de teclado configurables ligados a servicios | `src/lib.rs` (`ShortcutsPlugin`, `Shortcut`) |
-  | `in-process/close-guard/` (`port-plugin-close-guard`) | Confirmación de cierre cuando hay programas en primer plano | `src/lib.rs` (`CloseGuardPlugin`) |
   | `plugins/font/` (`font`, paquete Blood) | Configuración de fuente (familia y tamaño) por el SDK de Blood | `src/main.blood` (`font.main.FontPlugin`, `DEFAULT_FAMILY`); entry `font.main.main` en `package.blood` |
   | `plugins/font-zoom/` (`font_zoom`, paquete Blood) | Zoom de fuente y sus atajos (`Ctrl+=`, `Ctrl+-`, `Ctrl+0`) | `src/main.blood` (`font.zoom.main.FontZoomPlugin`, `DEFAULT_SIZE`, `DEFAULT_STEP`, `DEFAULT_MIN_SIZE`, `DEFAULT_MAX_SIZE`, `DEFAULT_ZOOM_*`); entry `font.zoom.main.main` |
   | `plugins/transparency/` (`transparency`, paquete Blood) | Opacidad del fondo de la ventana para compositores Wayland | `src/main.blood` (`transparency.main.TransparencyPlugin`); entry `transparency.main.main` |
   | `plugins/<id>/vendor/port-plugin-sdk/` (`port_plugin_sdk`, vendorizado x3) | Copia verbatim de `blood/plugin-sdk` de PORT dentro de cada paquete (rev en su `README.md`): `port plugin add` copia el paquete solo y el SDK tiene que viajar con él | `src/protocol.blood` (`port.plugin_sdk.protocol`), `src/runtime.blood` (`port.plugin_sdk.runtime`) |
-  | `plugins/herdr-cli/` (`port-herdr`, excluido del workspace) | CLI que PORT instala junto al binario para interceptar llamadas de metadatos de herdr | `src/lib.rs` (`parse_args`, `build_frame`, `evaluate_response`, `send_frame`, `run`, `CliError`, `ReportMetadataArgs`) |
 
 - **No editar a mano:**
-  - `Cargo.lock` y `plugins/herdr-cli/Cargo.lock`: los genera cargo.
   - `plugins/*/vendor/port-plugin-sdk/`: son copias de PORT (una por paquete); se
     actualizan recopiando desde la rev nueva (ver su `README.md`) y corriendo `blood test`
     en cada paquete, no editando a mano.
-  - El pin de `port-plugin-api` en `Cargo.toml` raíz: mover la revisión de PORT o de los
-    plugins es un cambio de contrato coordinado con PORT (que a su vez fija la revisión de
-    estos plugins en su `Cargo.lock` y en `flake.nix`).
   - `target/`: artefactos de compilación (ignorado).
 
 Si el mapa está incompleto o es incorrecto, corregirlo en el mismo cambio que lo descubre.
