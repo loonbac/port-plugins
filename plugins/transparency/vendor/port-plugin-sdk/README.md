@@ -3,7 +3,7 @@
 Copia **verbatim** del paquete `blood/plugin-sdk` del repo PORT
 (`https://github.com/loonbac/port.git`, rev
 `e278e835081be236fa6dc286f515407717850f66`; sin cambios en esa ruta hasta
-`286cae1`), incluidos sus tests. Verificable con `diff -r` contra esa rev
+`345324d` (origin/master), verificado con `diff -r`), incluidos sus tests. Verificable con `diff -r` contra esa rev
 (salvo este README).
 
 Por qué adentro de cada paquete y no en la raíz del repo: `port plugin add`
